@@ -549,6 +549,34 @@ try {
     'and turning it off again takes effect on the very next call',
   )
 
+  // ── the session directory a body references comes from the assembly ─────────
+  //
+  // A compaction instruction may reference anything a section may, and the table
+  // it resolves against is the one the last assembly produced. `{{cwd}}` is the
+  // reference a current host registers no provider for, so this pins both the
+  // fill and the fact that this seam reads the filled table rather than only the
+  // names the plugin registers itself.
+
+  const directorySettings = fakeSettings([])
+  const directorySession = await mount({}, { settings: directorySettings })
+  writeBody('compact-cwd', '工作目录：{{cwd}}')
+  directorySettings.state.value = {
+    entries: [{ id: 'compact-cwd', title: '带目录的压缩指令', order: 90, enabled: false, kind: 'compaction' }],
+  }
+  directorySettings.state.watcher()
+  choose(SESSION, { compaction: 'compact-cwd' })
+  // The same host shape as `@deepseek-ai/dsh-agent-loop` 0.2.1-alpha.x: no `cwd`
+  // provider, only the model pair, so the plugin has to supply the directory.
+  await directorySession.ctx.systemPrompt.assemble({
+    agent: { session: { id: SESSION, header: { cwd: '/srv/会话 目录/project' } }, options: {} },
+  })
+  await send(directorySession.ctx, compactionFor(compactionMessages()))
+  assert.equal(
+    lastText(directorySession.adapter.requests.at(-1)),
+    '工作目录：/srv/会话 目录/project',
+    'the instruction must resolve {{cwd}} from the assembly table, spaces and Unicode included, never escape it',
+  )
+
   console.log('compaction ok')
   console.log('  default     a session that chose nothing gets the instruction DSH ships, byte for byte')
   console.log('  replace     the entry body goes out with its variables resolved, the replayed prefix untouched')

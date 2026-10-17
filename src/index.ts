@@ -247,9 +247,14 @@ export type VariableSource = 'environment' | 'config' | 'probe' | 'script'
 /**
  * Known DSH agent-loop references. Catalogue metadata only: the plugin must not
  * register providers for them or turn one agent's values into profile globals.
+ *
+ * `model` and `provider` are resolved by the host for every assembly. `cwd` is
+ * resolved by the host when it registers one — 0.2.0-rc.2 did, 0.2.1-alpha dropped
+ * it — and is otherwise filled from the session's own directory on the way past
+ * the assembly waterfall (see `sessionCwd`).
  */
 const DSH_CONTEXT_VARIABLES = {
-  cwd: '当前会话的工作目录，不是宿主启动目录',
+  cwd: '当前会话的工作目录，不是宿主启动目录；宿主没有注册这个原生变量时，本插件按会话当前目录填充',
   model: '当前 agent 选用的模型 ID，切换模型后随下一次组装更新',
   provider: '当前 agent 选用的模型提供方 ID',
 } as const
@@ -859,6 +864,45 @@ export function apply(ctx: Context, config: Config = {}): void {
     const id = agent?.session?.id
     return typeof id === 'string' ? id : undefined
   }
+
+  /**
+   * The session's working directory, for the assemblies whose deployment
+   * registered no provider for `cwd`.
+   *
+   * The host used to own this reference: `@deepseek-ai/dsh-agent-loop` 0.2.0-rc.2
+   * registered `cwd`, `model` and `provider`, and 0.2.1-alpha.x kept only the
+   * model pair, leaving the directory to the `working-directory:current` runtime
+   * context block. A body that still says `{{cwd}}` then meets no provider, and
+   * the reference guard below can only defuse it into literal prose — which is
+   * what the model then reads. This is the value that fills the gap.
+   *
+   * Read from where the runtime context gets it, the `workingDirectory` service,
+   * so a `working_directory` call that moved the session shows up on the next
+   * assembly. Without that service the session's creation directory is the only
+   * truthful answer, and when even that is absent nothing is filled. The host
+   * process's own directory is never an answer: a session's workspace can be a
+   * different directory, and claiming otherwise misleads every path a model
+   * resolves.
+   *
+   * @param context - the assembly context.
+   * @returns the absolute directory, or `undefined` when nothing can be said.
+   */
+  function sessionCwd(context: unknown): string | undefined {
+    const session = (context as { agent?: { session?: unknown } } | null | undefined)?.agent?.session
+    if (session === undefined || session === null) return undefined
+    const service = ctx.get('workingDirectory') as { get?: (target: unknown) => unknown } | undefined
+    if (typeof service?.get === 'function') {
+      try {
+        const current = service.get(session)
+        if (typeof current === 'string' && current.length > 0) return current
+      } catch {
+        /* a service without its own dependencies must not fail the assembly */
+      }
+    }
+    const created = (session as { header?: { cwd?: unknown } }).header?.cwd
+    return typeof created === 'string' && created.length > 0 ? created : undefined
+  }
+
   /**
    * The id sets already reported as missing from a preset, one signature per
    * preset, so a preset left broken for a week says so once rather than on every
@@ -1237,15 +1281,26 @@ export function apply(ctx: Context, config: Config = {}): void {
   // no page gets to warn first. This hook therefore checks the text this plugin
   // owns against the assembly's own variable table and escapes whatever the
   // registry would refuse, leaving every resolvable reference alone.
-  ctx.effect(() => ctx.on('system-prompt/assemble', async (assembly, _context, next) => {
+  //
+  // It fills `cwd` before that check, because it is the one native reference a
+  // current host registers no provider for (see `sessionCwd`). Filling the table
+  // instead of registering the name is deliberate: a duplicate registration
+  // throws inside the registry, and a scoped one would shadow whatever a host
+  // does provide. Nothing is overwritten either — only a missing value is
+  // filled, so a deployment that still supplies the directory keeps deciding
+  // what it means.
+  ctx.effect(() => ctx.on('system-prompt/assemble', async (assembly, context, next) => {
     const out = await next()
+    const variables = out.variables ?? {}
+    const cwd = variables['cwd'] === undefined ? sessionCwd(context) : undefined
+    const table = cwd === undefined ? variables : { ...variables, cwd }
     // Remembered on the way past: a compaction may happen before this plugin's
     // own sections are assembled, and this is the only view of the whole
     // deployment's variable table.
-    lastAssemblyVariables = out.variables ?? {}
+    lastAssemblyVariables = table
     const sections = out.sections.map((section) => {
       if (!section.name.startsWith(USER_SECTION_PREFIX)) return section
-      const guarded = sanitizeReferences(section.text, out.variables ?? {})
+      const guarded = sanitizeReferences(section.text, table)
       if (guarded.escaped.length === 0) return section
       for (const reference of guarded.escaped) {
         const key = `${section.name}\u0000${reference}`
@@ -1259,7 +1314,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       if (reportedReferences.size > 512) reportedReferences.clear()
       return { ...section, text: guarded.text }
     })
-    return { ...out, sections }
+    return { ...out, variables: table, sections }
   }), 'dsh-prompt-manager: reference guard')
 
   /**

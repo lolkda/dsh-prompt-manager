@@ -1,5 +1,12 @@
 # dsh-prompt-manager
 
+## 3.5.1：宿主不再注册 `{{cwd}}`，改由本插件按会话补上
+
+- DSH `0.2.1-alpha.x` 的 `@deepseek-ai/dsh-agent-loop` 只注册 `model` / `provider`；`cwd` 的注册在 `0.2.0-rc.2` 之后被移除（目录改由 `dsh-working-directory` 的运行时上下文块承载）。本插件内置正文仍写 `{{cwd}}`，于是组装时没有提供者，引用守卫只能把它转义成字面量 —— 模型读到的是 `` `{{cwd}}` `` 而不是目录。已在真实宿主上按会话日志确认，并补了回归测试。
+- 修复方式是不注册同名变量（注册表同层重名会抛错），而是在 `system-prompt/assemble` 里**补变量表**：仅当本次组装的表里 `cwd` 为 `undefined` 时，填入 `workingDirectory.get(session)` 的值（与宿主 `Current working directory: …` 同一来源，`working_directory` 改目录后跟着变）；没有该服务时退回会话创建目录；都没有就不填。宿主自己注册了 `cwd` 时**不覆盖**，`0.2.0-rc.2` 宿主的取值照旧。
+- 压缩指令复用同一张表，因此正文里引用 `{{cwd}}` 的压缩指令也一并修好。
+- 不改 `environment.md`、不改客户端与路由契约；`/variables` 仍把 `cwd` 标为 **DSH 原生**，只是说明里补了"宿主没注册时由本插件填充"。
+
 ## 3.5.0：会话选择改用 / 指令
 
 - 移除输入框旁的「提示词」「压缩」按钮，改用原生可搜索选择面板：`/prompt` 选择提示词组合，`/compression` 选择压缩指令。
@@ -33,7 +40,7 @@
 
 把提示词作为 **system prompt section** 注入 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH），并在 Web GUI 的 **设置 → 提示词** 里管理它们：开关、排序、新增、删除、改正文（markdown）。
 
-正文里可以引用 `{{变量}}`：插件提供机器事实、配置值、探测结果和脚本变量；DSH 原生提供当前 agent / 会话的 `{{cwd}}`、`{{model}}`、`{{provider}}`。原生变量列在目录中，但不由本插件重复注册，也不作为全局固定值。
+正文里可以引用 `{{变量}}`：插件提供机器事实、配置值、探测结果和脚本变量；`{{model}}` / `{{provider}}` 由 DSH 原生提供，`{{cwd}}` 正常情况下也由宿主提供（`0.2.0-rc.2` 及更早），宿主没有注册它时由本插件按当前会话目录补上（`0.2.1-alpha` 起就是这样）。原生变量列在目录中，但不由本插件重复注册，也不作为全局固定值。
 
 除了 system prompt，这个插件还能替换 **DSH 压缩上下文时发给摘要模型的那条指令**（原本写死在 `dsh-compaction-basic` 里）—— 见「压缩指令」一节。
 
@@ -47,7 +54,7 @@
 
 上面那张表里只有第三行是**按会话**的，其余都是全机一份：有哪些提示词、正文、组合的定义（成员清单）、订阅来源、镜像/代理都是目录类东西，换哪个会话看都一样；而"现在用哪套"是对话自己的事。所以 A 会话切一下，B 会话不会跟着变 —— 见「每会话选择」一节。
 
-插件只内置一条提示词：机器环境（系统 / shell / 工具链版本在挂载时探测填充；工作目录 `{{cwd}}`、模型 `{{model}}` 和提供方 `{{provider}}` 在每次组装时按当前 agent / 会话解析）。其余自己写，或从可订阅的仓库拉。一份现成的提示词包在 [lolkda/dsh-prompt-pack](https://github.com/lolkda/dsh-prompt-pack)（CTF 作业契约 + FastCtx 工具路由）。
+插件只内置一条提示词：机器环境（系统 / shell / 工具链版本在挂载时探测填充；工作目录 `{{cwd}}`、模型 `{{model}}` 和提供方 `{{provider}}` 在每次组装时按当前 agent / 会话解析 —— 其中 `cwd` 在宿主没有注册时才由本插件按会话目录填）。其余自己写，或从可订阅的仓库拉。一份现成的提示词包在 [lolkda/dsh-prompt-pack](https://github.com/lolkda/dsh-prompt-pack)（CTF 作业契约 + FastCtx 工具路由）。
 
 ## 安装
 
@@ -292,7 +299,7 @@ $DSH_HOME/prompt-manager/
 
 - **关掉**：设置页拨开关。**删掉**：会往 user 层写一份不含该 id 的 `entries`（base 层被整体遮蔽）；想恢复就删掉 `settings.yaml` 里 `prompt-manager.entries` 这一项。
 - 部署**没有 settings 服务**时也照样注入（此时索引就是内置条目本身）。
-- 内置正文的系统信息由本插件注册的环境变量提供，工具版本由包内探测默认值提供；**工作目录使用 DSH 自带的 `{{cwd}}`**，每次组装读取当前会话的目录，不取宿主进程的 `process.cwd()`；**当前模型和提供方使用 `{{model}}` / `{{provider}}`**，跟随当前 agent 的选择，切换模型后下一个模型步骤更新。关闭 `environment` / `probeDefaults`，或在没有 DSH 会话变量提供者的独立注册表里组装时，相应的缺失引用会按字面量渲染并记一条警告，不会让组装失败。
+- 内置正文的系统信息由本插件注册的环境变量提供，工具版本由包内探测默认值提供；**工作目录使用 `{{cwd}}`**：宿主注册了这个原生变量就用宿主的取值（`0.2.0-rc.2` 及更早），否则本插件在每次组装时按当前会话目录填充（优先 `workingDirectory` 服务，其次会话创建目录），不取宿主进程的 `process.cwd()`；**当前模型和提供方使用 `{{model}}` / `{{provider}}`**，跟随当前 agent 的选择，切换模型后下一个模型步骤更新。关闭 `environment` / `probeDefaults`，或在没有 DSH 会话变量提供者的独立注册表里组装时，相应的缺失引用会按字面量渲染并记一条警告，不会让组装失败。
 - **已经编辑过「机器环境」的正文不会被升级覆盖**：本机正文仍优先于包内模板。想让已有自定义正文也提示工作目录和模型，在编辑器中加上 `This session's working directory is {{cwd}}.` 以及 `This agent's current model is {{model}} (provider: {{provider}}).` 即可；保存后下一个模型步骤生效。
 - **更新后看起来还是旧正文时，先核对来源**：`GET /dsh-prompt-manager/body/env` 的 `source: "user"` 表示当前使用本地覆盖，而非包内模板。重启不会取消这个覆盖。推荐先备份，再只补入上述会话信息，保留已有定制；不要把「删除条目」当作恢复包内正文。
 
@@ -372,7 +379,7 @@ section 文本每次组装做 `{{变量}}` 插值。**实际值由运行时提�
 
 都是**进程级事实**，挂载时算一次，运行期间不变（也不会白白让 KV 前缀失效）。正文里用 `{{dsh_home}}/profiles/web/vendor/...` 这种路径比硬编码 `C:\Users\...` 更经得起换机器。
 
-**会话目录用 DSH 自带的 `{{cwd}}`，本插件不注册它**：`@deepseek-ai/dsh-agent-loop` 注册了 `{{cwd}}`（取值 `context.agent.session.header.cwd`，逐会话解析，是这个会话创建时的绝对目录）。本插件不能注册同名变量 —— 注册表同层重名会抛错，跨层则会被作用域层遮蔽 —— 但它完全可以被你的正文引用：写 `{{cwd}}` 就渲染成当前会话的目录。
+**会话目录用 `{{cwd}}`，本插件只在宿主没注册时补**：`@deepseek-ai/dsh-agent-loop` 在 `0.2.0-rc.2` 里注册过 `{{cwd}}`（取值 `context.agent.session.header.cwd`），`0.2.1-alpha.x` 把它移除了，只留下 `{{model}}` / `{{provider}}`，目录改由 `dsh-working-directory` 的 `working-directory:current` 运行时上下文承载。本插件不能注册同名变量 —— 注册表同层重名会抛错，跨层则会被作用域层遮蔽 —— 所以在 `system-prompt/assemble` 里补变量表：本次组装的 `cwd` 为空时才填，宿主给了值就不动它。填的优先取 `workingDirectory.get(session)`（和运行时上下文同源，`working_directory` 改目录后立刻跟上），没有该服务时退回会话创建目录 `session.header.cwd`。你写 `{{cwd}}` 就渲染成当前会话的目录；宿主没注册、会话也没有目录时，引用仍按字面量渲染并记一条警告。
 
 **模型名称用 DSH 自带的 `{{model}}`，提供方用 `{{provider}}`**：初始值来自当前 agent 的 `options.model` / `options.provider`；模型选择模块会在每次组装时用当前选择覆盖这两个变量，并让同一步的请求使用同一份选择。因此不同会话互不串用，切换模型在下一模型步骤生效，不需要重启插件，也不会一直显示创建会话时的旧模型。这里显示的是 DSH 选择的**模型 ID 和 provider 路由 ID**，不是界面里的自定义展示名，也不推测网关背后是否另做了模型映射。不要在 `config.variables` 或变量脚本里把这两个名字写成全局固定值。
 

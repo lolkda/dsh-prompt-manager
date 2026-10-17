@@ -237,16 +237,21 @@ try {
 
   // DSH's agent-loop owns these providers; use their contracts without mounting
   // the entire agent runtime. The actual registry and prompt-manager render below.
-  const nativeRoutes = []
-  const fresh = await assembleWith({}, BARE, [fakeWebServer(nativeRoutes), {
+  //
+  // Only `model` and `provider`: that is what `@deepseek-ai/dsh-agent-loop`
+  // 0.2.1-alpha.x registers. It registered `cwd` as well up to 0.2.0-rc.2, so a
+  // fixture that still registers it would hide the very gap these assertions are
+  // about — a `{{cwd}}` body is then left to the plugin, not to the host.
+  const hostModelVariables = {
     name: 'session-variables',
     inject: ['systemPrompt'],
     apply: (ctx) => {
-      ctx.systemPrompt.variable('cwd', (context) => context.agent?.session.header.cwd)
       ctx.systemPrompt.variable('model', (context) => context.agent?.options.model)
       ctx.systemPrompt.variable('provider', (context) => context.agent?.options.provider)
     },
-  }])
+  }
+  const nativeRoutes = []
+  const fresh = await assembleWith({}, BARE, [fakeWebServer(nativeRoutes), hostModelVariables])
   assert.ok(
     fresh.prompt.includes('# Machine environment'),
     `a fresh install must inject the built-in environment prompt, got: ${fresh.prompt.slice(0, 120)}`,
@@ -274,7 +279,7 @@ try {
     fresh.prompt.includes(`This session's working directory is \`${join(STORE_ROOT, 'workspaces', SESSION)}\``),
     'the built-in environment must tell the model this session\'s working directory',
   )
-  assert.ok(packaged.includes('{{cwd}}'), 'the shipped template must reference DSH\'s session variable')
+  assert.ok(packaged.includes('{{cwd}}'), 'the shipped template must reference the session directory')
   assert.equal(Object.hasOwn(environmentFacts(), 'cwd'), false, 'cwd must not become a mount-time machine fact')
 
   const cwdA = 'F:\\工作区 A\\project'
@@ -300,6 +305,47 @@ try {
   assert.ok(
     !fresh.warnings.some((warning) => warning.includes('cwd')),
     'the plugin must neither contest DSH\'s cwd registration nor report it as unresolved',
+  )
+
+  // ── the directory comes from the working-directory service when there is one ─
+
+  // The runtime context block and this prompt must agree about the directory, and
+  // the service is what a `working_directory` call moves: the session header keeps
+  // the creation directory forever, so reading only `header.cwd` would report a
+  // workspace the tools had already left.
+  const movedRoutes = []
+  const moved = await assembleWith({}, BARE, [fakeWebServer(movedRoutes), hostModelVariables, {
+    name: 'working-directory',
+    inject: ['systemPrompt'],
+    apply: (ctx) => {
+      ctx.provide('workingDirectory', { get: () => '/srv/moved/workspace' })
+    },
+  }])
+  assert.ok(
+    moved.prompt.includes('This session\'s working directory is `/srv/moved/workspace`'),
+    'the working directory service must outrank the session header, or a cd leaves the prompt stale',
+  )
+  assert.ok(!moved.prompt.includes('{{cwd}}'), 'a moved directory must be resolved, never left as a token')
+
+  // ── a host that still registers cwd keeps deciding what it means ────────────
+
+  // 0.2.0-rc.2 hosts register the reference themselves. Filling the table must
+  // never turn into overriding someone else's provider.
+  const hostRoutes = []
+  const hostOwned = await assembleWith({}, BARE, [fakeWebServer(hostRoutes), hostModelVariables, {
+    name: 'host-cwd',
+    inject: ['systemPrompt'],
+    apply: (ctx) => {
+      ctx.systemPrompt.variable('cwd', () => '/host/owned/directory')
+    },
+  }])
+  assert.ok(
+    hostOwned.prompt.includes('This session\'s working directory is `/host/owned/directory`'),
+    'a host that registers cwd must keep its own value; the plugin only fills a gap',
+  )
+  assert.ok(
+    !hostOwned.warnings.some((warning) => warning.includes('cwd')),
+    'filling a gap, or leaving a host value alone, is not an unresolved reference',
   )
 
   // ── the built-in environment follows the current agent's model ────────────
