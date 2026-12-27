@@ -1,5 +1,12 @@
 # dsh-prompt-manager
 
+## 3.5.2：适配 DSH 0.4.0-rc.1 的开发与测试环境
+
+- 开发依赖升级到 DSH `0.4.0-rc.1` 对应版本（`@deepseek-ai/cordis@4.3.0`、`cordis-plugin-loader@1.3.0`、`dsh-*@0.4.0-rc.1`、`@deepseek-ai/schemastery@3.21.0`）。
+- `@deepseek-ai/cordis`、`@deepseek-ai/cordis-plugin-loader`、`@deepseek-ai/schemastery` 的运行时 peer 范围放宽为兼容范围（`^4.0.4` / `^1.0.5` / `^3.18.4`），不再固定旧的精确版本。
+- 测试夹具在挂载 `SystemPrompt` 前提供 DSH 0.4 新增注入的 `sessionProjections` 桩；完整测试套件在 0.4 依赖上通过。
+- 插件运行时行为、存储格式与对外接口不变；`0.4.0-rc.1` 的商店操作证据先记为 `unknown`，单测通过不等同于真实 Profile 的 install/start/uninstall/rollback 验收。
+
 ## 3.5.1：宿主不再注册 `{{cwd}}`，改由本插件按会话补上
 
 - DSH `0.2.1-alpha.x` 的 `@deepseek-ai/dsh-agent-loop` 只注册 `model` / `provider`；`cwd` 的注册在 `0.2.0-rc.2` 之后被移除（目录改由 `dsh-working-directory` 的运行时上下文块承载）。本插件内置正文仍写 `{{cwd}}`，于是组装时没有提供者，引用守卫只能把它转义成字面量 —— 模型读到的是 `` `{{cwd}}` `` 而不是目录。已在真实宿主上按会话日志确认，并补了回归测试。

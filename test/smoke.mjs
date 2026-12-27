@@ -27,6 +27,7 @@ import { activeCompactionOf, activePresetOf, buildIndexSchema, parseEntries, par
 import { ESCAPE_MARK } from '../lib/guard.js'
 import { bodyHash } from '../lib/store.js'
 import { fakeSettings as fakeSettingsFixture, mountable } from './helpers/settings-source.mjs'
+import { mountSystemPrompt } from './helpers/system-prompt.mjs'
 
 /** Throwaway home for the body files, so the test never touches a real one. */
 const STORE_ROOT = mkdtempSync(join(tmpdir(), 'prompt-manager-smoke-'))
@@ -185,7 +186,7 @@ async function assembleWith(config, promptConfig, plugins = []) {
   // rather than trusting that a warning happened.
   const warnings = []
   ctx.logger.warn = (...args) => { warnings.push(args.map(String).join(' ')) }
-  await ctx.plugin(SystemPrompt, promptConfig)
+  await mountSystemPrompt(ctx, SystemPrompt, promptConfig)
   for (const plugin of plugins) await ctx.plugin(plugin)
   // The plugin's own `Config` is mounted with it: that is what makes cordis
   // resolve the index fields as live references, exactly as the Loader does.
