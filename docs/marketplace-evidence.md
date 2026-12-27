@@ -12,7 +12,7 @@ DSH STORE 的上架契约把这些证据分成若干道门。
 | `dsh --version` | 0.4.0-rc.1 |
 | Node | v24.22.3 |
 | pnpm | 12.4.2 |
-| 被测包 | `@lolkda/dsh-prompt-manager` 4.0.0（rollback 目标 3.5.2） |
+| 被测包 | `@lolkda/dsh-prompt-manager` 4.0.0（rollback 目标 3.5.2）；4.0.1 复测安装、启动与信任链路 |
 | 隔离 `DSH_HOME` | `/tmp/pm-matrix-home`（profile `pmcheck`） |
 
 被测包由本仓库 `npm pack` 生成 tarball 后安装到隔离 profile；回退目标从 npm 官方 registry 下载已发布的 3.5.2 tarball。
@@ -57,6 +57,19 @@ DSH_HOME=/tmp/pm-matrix-home node <dsh>/lib/bin.js --profile pmcheck --host 127.
 
 验证后停掉该实例。
 
+#### 4.0.1 复测：DSH 0.4 的信任链路 —— `passed`
+
+4.0.1 修复了路由读取已移除的 `connection.requestRejection` 的问题：改用
+`connection.admit(request)`，并给路由显式声明 `auth: 'anonymous'`，由插件处理器自己执行
+本机与部署的信任校验。用同一份隔离 profile 装入 4.0.1 tarball 后分别绑定
+`--host 192.168.1.100`（非回环）与 `--host 127.0.0.1`（回环）启动验证：
+
+- 非回环、无浏览器会话：`GET /dsh-prompt-manager/status` → **401**，响应 JSON 的 `code` 为 `no-session`（不再是 500）；
+- 用启动 token 登录拿到 cookie 后：`GET /dsh-prompt-manager/status` → **200**，`GET /dsh-prompt-manager/variables` → **200**（16 个变量）；
+- 回环、无会话：`GET /dsh-prompt-manager/status` → **200**，本机 `curl` 自检的既有契约保持不变。
+
+验证后停掉两个实例。
+
 ### 3. rollback —— `passed`
 
 ```bash
@@ -81,7 +94,7 @@ DSH_HOME=/tmp/pm-matrix-home node <dsh>/lib/bin.js --profile pmcheck --dump-conf
 
 ## 三、没测的部分（这些一律保持 `unknown`）
 
-- **旧版 DSH 与其它 DSH 版本的安装/启动/卸载/回退矩阵：没测。** 4.0.0 只保留当前 0.4.0-rc.1 的兼容声明，
+- **旧版 DSH 与其它 DSH 版本的安装/启动/卸载/回退矩阵：没测。** 4.0.x 只保留当前 0.4.0-rc.1 的兼容声明，
   并在 `package.json` 中保持 `dsh.compatibility.dsh: "*"` 与 DSH peer `*`（不限制安装时的 DSH 版本）。
 - **浏览器界面点击级验收**：客户端由测试桩驱动；本矩阵只做到 HTTP 路由与 Host 冷启动。
 - **安全审计**：没有做。本文件不是安全审计，`assurance.securityReview` 保持 `unknown`。
@@ -92,7 +105,7 @@ DSH_HOME=/tmp/pm-matrix-home node <dsh>/lib/bin.js --profile pmcheck --dump-conf
 ```bash
 export DSH_HOME="$(mktemp -d)"
 node <dsh>/lib/bin.js --profile pmcheck --from-default-profile web --dump-config
-node <dsh>/lib/bin.js plugin --profile pmcheck add /absolute/path/to/lolkda-dsh-prompt-manager-4.0.0.tgz
+node <dsh>/lib/bin.js plugin --profile pmcheck add /absolute/path/to/lolkda-dsh-prompt-manager-4.0.1.tgz
 node <dsh>/lib/bin.js --profile pmcheck --dump-config | grep -c 'id: prompt-manager'
 node <dsh>/lib/bin.js --profile pmcheck --host 127.0.0.1 --port 0 --no-open   # 用 token 换 cookie 后 curl /dsh-prompt-manager/status
 node <dsh>/lib/bin.js plugin --profile pmcheck remove @lolkda/dsh-prompt-manager

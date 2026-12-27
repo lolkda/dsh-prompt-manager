@@ -157,9 +157,12 @@ try {
     return {
       asked,
       /** Mount the harness's browser trust, the way the `connection` row does. */
-      mountTrust: (answer) => provide('connection', {
-        requestRejection: (request) => { asked.push(request); return answer(request) },
-      }),
+      mountTrust: (answer) => {
+        provide('connection:authentication', {})
+        provide('connection', {
+          admit: (request) => { asked.push(request); return answer(request) },
+        })
+      },
       call: async (options) => {
         const response = fakeResponse()
         await routes.at(-1).handler(fakeRequest(options), response)
@@ -315,6 +318,7 @@ try {
   assert.equal(routes.length, 1, 'the plugin must register exactly one route')
   assert.equal(routes[0].kind, 'prefix', 'the route must be a prefix route')
   assert.equal(routes[0].path, ROUTE_PREFIX, 'the route must live under the documented prefix')
+  assert.equal(routes[0].auth, 'anonymous', 'the web server must hand trust decisions to the route handler')
   const handler = routes[0].handler
 
   /**
@@ -446,7 +450,7 @@ try {
   // that, every store call is refused and the settings page shows the raw
   // refusal instead of bodies, variables, sources and presets.
   const lan = compose()
-  lan.mountTrust(() => undefined)
+  lan.mountTrust(() => ({ peer: {} }))
   const lanRead = await lan.call({
     url: `${ROUTE_PREFIX}/status`,
     remoteAddress: '192.168.1.5',
@@ -480,7 +484,7 @@ try {
   assert.equal(store.read('lan-note').body, 'FROM-THE-LAN', 'and a cross-origin write changes nothing')
 
   const noSession = compose()
-  noSession.mountTrust(() => 401)
+  noSession.mountTrust(() => ({ rejection: 401 }))
   const noSessionRead = await noSession.call({
     url: `${ROUTE_PREFIX}/status`,
     remoteAddress: '192.168.1.5',
@@ -490,7 +494,7 @@ try {
   assert.equal(noSessionRead.json().code, 'no-session', 'and the refusal names the missing session')
 
   const foreignHost = compose()
-  foreignHost.mountTrust(() => 403)
+  foreignHost.mountTrust(() => ({ rejection: 403 }))
   const foreignRead = await foreignHost.call({
     url: `${ROUTE_PREFIX}/status`,
     remoteAddress: '10.0.0.5',
@@ -498,6 +502,16 @@ try {
   })
   assert.equal(foreignRead.state.status, 403, 'a Host the deployment does not serve stays refused')
   assert.equal(foreignRead.json().code, 'host-not-trusted', 'and the refusal says which rule held')
+
+  const unavailable = compose()
+  unavailable.mountTrust(() => ({ rejection: 503 }))
+  const unavailableRead = await unavailable.call({
+    url: `${ROUTE_PREFIX}/status`,
+    remoteAddress: '192.168.1.5',
+    host: '192.168.1.100:3080',
+  })
+  assert.equal(unavailableRead.state.status, 503, 'a trust authority that cannot verify the session says so')
+  assert.equal(unavailableRead.json().code, 'trust-unavailable', 'and names the temporary failure')
 
   // A loopback peer keeps the strict local path: a rebound name is refused
   // before the harness is ever asked, even when the harness would accept it.
@@ -517,7 +531,7 @@ try {
   })
   assert.equal(beforeMount.state.status, 403, 'a composition with no trust authority stays loopback-only')
   assert.equal(beforeMount.json().code, 'no-trust-authority', 'and says which rule held')
-  late.mountTrust(() => undefined)
+  late.mountTrust(() => ({ peer: {} }))
   const afterMount = await late.call({
     url: `${ROUTE_PREFIX}/status`,
     remoteAddress: '192.168.1.5',
@@ -531,7 +545,7 @@ try {
   // that would refuse every LAN request with no-trust-authority — which is
   // exactly what shipped once.
   const declared = compose()
-  declared.mountTrust(() => undefined)
+  declared.mountTrust(() => ({ peer: {} }))
   const declaredRead = await declared.call({
     url: `${ROUTE_PREFIX}/status`,
     remoteAddress: '192.168.1.5',

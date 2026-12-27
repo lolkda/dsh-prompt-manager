@@ -66,6 +66,7 @@ interface WebServerFace {
   register(route: {
     kind: 'exact' | 'prefix'
     path: string
+    auth?: 'anonymous' | 'required' | 'deny'
     handler: (request: IncomingMessage, response: ServerResponse) => void | Promise<void>
   }): () => void
 }
@@ -75,19 +76,22 @@ interface WebServerFace {
  *
  * Declared structurally rather than imported: a composition that mounts the
  * Connection service fences with it, and one that mounts nothing keeps the
- * local-only path. `requestRejection` answers `undefined` for a request it
- * accepts, `401` without a browser session, and `403` for a Host this
- * deployment does not serve.
+ * local-only path. `admit` answers `{ peer }` for a request it accepts,
+ * `{ rejection: 401 }` without a browser session,
+ * `{ rejection: 403 }` for a Host this deployment does not serve, and
+ * `{ rejection: 503 }` when credential verification is unavailable.
  */
 export interface TrustFace {
-  requestRejection(request: IncomingMessage): 401 | 403 | undefined
+  admit(request: IncomingMessage):
+    | { peer: unknown }
+    | { rejection: 401 | 403 | 503 }
 }
 
 /** A refusal answered before any route logic runs. */
 interface Refusal {
-  status: 401 | 403
+  status: 401 | 403 | 503
   /** Which rule held, so the page can say why instead of quoting a status. */
-  code: 'host-not-loopback' | 'no-trust-authority' | 'no-session' | 'host-not-trusted'
+  code: 'host-not-loopback' | 'no-trust-authority' | 'no-session' | 'host-not-trusted' | 'trust-unavailable'
   error: string
 }
 
@@ -176,7 +180,10 @@ export function installPromptRoutes(ctx: Context, host: PromptRouteHost): void {
   // Declaring it keeps the deployment's own decision: a composition that mounts
   // no Connection simply never runs this callback, and the route stays local.
   let trust: TrustFace | undefined
-  ctx.inject(['connection'], (scoped) => {
+  // `admit` reads `connection:authentication` internally, and Cordis resolves
+  // that associated service against the *caller's* declared dependencies. So
+  // this scope has to declare both services, not just `connection`.
+  ctx.inject(['connection', 'connection:authentication'], (scoped) => {
     trust = (scoped as unknown as { connection?: TrustFace }).connection
     return () => { trust = undefined }
   })
@@ -187,7 +194,16 @@ export function installPromptRoutes(ctx: Context, host: PromptRouteHost): void {
     // callback ran still fences the next request.
     const trustOf = (): TrustFace | undefined => trust
     try {
-      const off = webServer.register({ kind: 'prefix', path: ROUTE_PREFIX, handler: createHandler(host, trustOf) })
+      // The route's own handler applies the same gate `/api` does. Leaving the
+      // default `required` policy here would make the web server reject a
+      // loopback request without a browser session before the handler can
+      // honour its documented local contract.
+      const off = webServer.register({
+        kind: 'prefix',
+        path: ROUTE_PREFIX,
+        auth: 'anonymous',
+        handler: createHandler(host, trustOf),
+      })
       ctx.effect(() => off, 'dsh-prompt-manager: prompt store route')
     } catch (error) {
       host.warn(`cannot register ${ROUTE_PREFIX}: ${messageOf(error)}`)
@@ -841,19 +857,27 @@ function decide(request: IncomingMessage, trustOf: () => TrustFace | undefined):
       error: 'the prompt store is reachable from loopback clients only (this composition mounts no Connection service)',
     }
   }
-  const rejection = trust.requestRejection(request)
-  if (rejection === undefined) return undefined
-  return rejection === 401
-    ? {
+  const admission = trust.admit(request)
+  if ('peer' in admission) return undefined
+  if (admission.rejection === 401) {
+    return {
       status: 401,
       code: 'no-session',
       error: 'the prompt store needs the browser session /api uses: open the URL printed by dsh web',
     }
-    : {
+  }
+  if (admission.rejection === 403) {
+    return {
       status: 403,
       code: 'host-not-trusted',
       error: 'this Host is not in trustedHosts, so the prompt store refuses it',
     }
+  }
+  return {
+    status: 503,
+    code: 'trust-unavailable',
+    error: 'the prompt store could not verify the browser session right now',
+  }
 }
 
 /**
