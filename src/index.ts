@@ -44,13 +44,9 @@ import { createRequire } from 'node:module'
 import { homedir, hostname, release, userInfo } from 'node:os'
 import { join } from 'node:path'
 import {
-  activeCompactionOf,
-  activePresetOf,
   BUILTIN_PROMPTS,
   buildConfigSchema,
   builtinEntries,
-  compactionPointer,
-  compactionSeamEnabled,
   entryIdFor,
   MAX_ENTRIES,
   parseEntries,
@@ -205,19 +201,15 @@ export interface Config {
   storeDir?: string
   /**
    * Replace the instruction a context compaction sends to its summarizer with
-   * the body of the entry the index puts in force. Defaults to `true`; set
-   * `false` when another row owns that seam, or to keep this plugin strictly to
-   * the system prompt.
+   * the body of the entry a session selects. Defaults to `true`; set `false`
+   * when another row owns that seam, or to keep this plugin strictly to the
+   * system prompt.
    *
-   * The default changes nothing: with no entry in force — which is every
-   * deployment that never made one — every compaction call goes out exactly as
-   * the engine built it.
-   *
-   * On 0.1.7 this key also carries the legacy index pointer to the entry holding
-   * the instruction, because the row config and the settings document are now
-   * one object. A string is that pointer; `false` is this switch.
+   * The default changes nothing: with no entry selected — which is every
+   * deployment that never made a choice — every compaction call goes out
+   * exactly as the engine built it.
    */
-  compaction?: LiveField<string | boolean>
+  compaction?: LiveField<boolean>
   /**
    * The entry index. Live: the Loader resolves it as a reference and a settings
    * write commits into it, which is how the settings page edits the index.
@@ -227,12 +219,6 @@ export interface Config {
   entries?: LiveField<PromptEntry[]>
   /** Named combinations of entries. Live, like every index field. */
   presets?: LiveField<PromptPreset[]>
-  /**
-   * Index-level "which preset is in force" field. Retained for documents written
-   * before per-session choices existed; it decides nothing, and the settings page
-   * does not read it.
-   */
-  activePreset?: LiveField<string>
   /** Git sources whose snapshots supply subscribed entry bodies. Live. */
   sources?: LiveField<PromptSource[]>
   /** Package mirror prefix substituted into a source's clone URL. Live. */
@@ -249,9 +235,8 @@ export type VariableSource = 'environment' | 'config' | 'probe' | 'script'
  * register providers for them or turn one agent's values into profile globals.
  *
  * `model` and `provider` are resolved by the host for every assembly. `cwd` is
- * resolved by the host when it registers one — 0.2.0-rc.2 did, 0.2.1-alpha dropped
- * it — and is otherwise filled from the session's own directory on the way past
- * the assembly waterfall (see `sessionCwd`).
+ * filled from the session's own directory on the way past the assembly
+ * waterfall (see `sessionCwd`), and a host-provided value is never overwritten.
  */
 const DSH_CONTEXT_VARIABLES = {
   cwd: '当前会话的工作目录，不是宿主启动目录；宿主没有注册这个原生变量时，本插件按会话当前目录填充',
@@ -280,11 +265,10 @@ interface SettingsFace {
   /**
    * Merge editable fields into this plugin's own Loader entry.
    *
-   * 0.1.7 replaced `register` with this: the entry IS the namespace, and the
-   * Loader commits the volatile fields afterwards. `expectedRevision` is left
-   * out on purpose — the page and this plugin both write the same entry, and a
-   * fence held across an HTTP round trip would refuse a save the user just made
-   * rather than merge it.
+   * The entry IS the namespace, and the Loader commits the volatile fields
+   * afterwards. `expectedRevision` is left out on purpose — the page and this
+   * plugin both write the same entry, and a fence held across an HTTP round
+   * trip would refuse a save the user just made rather than merge it.
    *
    * @param ns - profile entry id, which is this plugin's own id.
    * @param patch - the fields to merge.
@@ -410,10 +394,10 @@ export function resolveStoreDir(config: Config = {}): string {
  * `require()` issued in that window meets schemastery's CJS entry, which in turn
  * requires the ESM-only cosmokit, and a `require()` that meets a module still
  * loading cannot wait for it — Node raises `ERR_REQUIRE_ESM_RACE_CONDITION`.
- * That error left `Config` undefined, and a plugin whose entry has no schema has
- * no settings namespace at all on 0.1.7-rc.1: no composer chip, and every write
- * refused as an unknown entry. An `import()` joins the same queue as the Loader's
- * own imports instead of racing it.
+ * That error would leave `Config` undefined, and a plugin whose entry has no
+ * schema has no settings namespace at all: no selection commands, and every
+ * write refused as an unknown entry. An `import()` joins the same queue as the
+ * Loader's own imports instead of racing it.
  *
  * Still resolved lazily and still allowed to fail: a deployment without the
  * settings capability has no schemastery, and this plugin must mount there with
@@ -482,11 +466,10 @@ let ownManifestCache: { name: string; version: string } | undefined
 /**
  * The row-config schema the Loader resolves for this plugin's entry.
  *
- * DSH 0.1.7-rc.1 deleted `settings.register`, so this plugin no longer owns a
- * settings namespace: its own Loader entry is the namespace, and the index
- * travels as the `volatile()` fields declared here. Exported at module scope
- * because that is where the Loader looks — a plugin that exports no schema has
- * no settings surface at all.
+ * The plugin's own Loader entry is the namespace, and the index travels as the
+ * `volatile()` fields declared here. Exported at module scope because that is
+ * where the Loader looks — a plugin that exports no schema has no settings
+ * surface at all.
  *
  * `undefined` when schemastery cannot be resolved from this package, which is
  * the same deployment that has no settings capability: the plugin still mounts
@@ -789,7 +772,6 @@ export function apply(ctx: Context, config: Config = {}): void {
   let resolved: unknown = {
     entries: builtinEntries(),
     presets: [],
-    activePreset: '',
     sources: [],
     mirror: '',
     proxy: { kind: 'none', url: '' },
@@ -869,12 +851,11 @@ export function apply(ctx: Context, config: Config = {}): void {
    * The session's working directory, for the assemblies whose deployment
    * registered no provider for `cwd`.
    *
-   * The host used to own this reference: `@deepseek-ai/dsh-agent-loop` 0.2.0-rc.2
-   * registered `cwd`, `model` and `provider`, and 0.2.1-alpha.x kept only the
-   * model pair, leaving the directory to the `working-directory:current` runtime
-   * context block. A body that still says `{{cwd}}` then meets no provider, and
-   * the reference guard below can only defuse it into literal prose — which is
-   * what the model then reads. This is the value that fills the gap.
+   * A body that says `{{cwd}}` needs a provider at assembly time. The runtime
+   * context block carries the directory for the model, but a prompt reference
+   * is resolved against the variable table; without a value there the guard
+   * would have to defuse it into literal prose. This is the value that fills
+   * the gap for the session's own directory, without overriding a host value.
    *
    * Read from where the runtime context gets it, the `workingDirectory` service,
    * so a `working_directory` call that moved the session shows up on the next
@@ -964,16 +945,14 @@ export function apply(ctx: Context, config: Config = {}): void {
     presetList = presetsInForce()
   }
 
-  /** Reports already made about the compaction pointer, by signature. */
+  /** Reports already made about the compaction choice, by signature. */
   let compactionReported = ''
 
   /**
    * The compaction instruction in force, or `undefined` to send DSH's own.
    *
    * The session answers this, and nothing else does: the instruction its own
-   * choice names, or DSH's own text when it chose none. A pointer in the shared
-   * document could only answer for every conversation at once, which is exactly
-   * the bleeding this seam exists to avoid.
+   * choice names, or DSH's own text when it chose none.
    *
    * Every way this can come up empty is reported once and then resolves to the
    * stock instruction. Sending an empty instruction would be worse than useless:
@@ -1003,7 +982,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   }
 
   /**
-   * Report one problem with the compaction pointer, once per signature.
+   * Report one problem with the compaction choice, once per signature.
    * @param signature - what changed since the last report.
    * @param message - what to say.
    */
@@ -1135,8 +1114,8 @@ export function apply(ctx: Context, config: Config = {}): void {
       }
       members.push(member)
     }
-    // Legacy settings may have listed a compression entry as a member. It stays
-    // available for manual selection, but never belongs to a preset export.
+    // A compaction instruction never belongs to a preset, even if a hand-edited
+    // settings document names one as a member.
     const sectionIds = preset.entries.filter((id) => byId.get(id)?.kind !== 'compaction')
     for (const id of sectionIds) addMember(id)
     const own = ownManifest()
@@ -1191,7 +1170,6 @@ export function apply(ctx: Context, config: Config = {}): void {
         enabled: entry.enabled,
       }
       if (entry.source !== undefined) record.source = entry.source
-      if (entry.kind === 'compaction') record.kind = 'compaction'
       return record
     })
     await writeIndex({ entries: [...active, ...added], presets: [...presetsInForce(), plan.preset] })
@@ -1282,8 +1260,8 @@ export function apply(ctx: Context, config: Config = {}): void {
   // owns against the assembly's own variable table and escapes whatever the
   // registry would refuse, leaving every resolvable reference alone.
   //
-  // It fills `cwd` before that check, because it is the one native reference a
-  // current host registers no provider for (see `sessionCwd`). Filling the table
+  // It fills `cwd` before that check, because `cwd` needs a session-scoped
+  // value at assembly time (see `sessionCwd`). Filling the table
   // instead of registering the name is deliberate: a duplicate registration
   // throws inside the registry, and a scoped one would shadow whatever a host
   // does provide. Nothing is overwritten either — only a missing value is
@@ -1365,10 +1343,9 @@ export function apply(ctx: Context, config: Config = {}): void {
    * change to which ones they are is reported again, while a preset left broken
    * for a week says so once.
    *
-   * Two kinds of member land here. One the index does not carry at all. And one
-   * that is in the index but is a compaction instruction — the page's own type
-   * switch creates that, leaving a preset still listing an id it used to inject
-   * as a section, and it costs exactly one prompt from the set.
+   * Two kinds of member land here: one the index does not carry at all, and one
+   * that is in the index but is a compaction instruction. Either one costs a
+   * prompt from the set.
    */
   function reportDanglingMembers(): void {
     // Every configured preset is checked, not merely whichever one a session happens
@@ -1481,7 +1458,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   // always listening is one `purpose` comparison per model call.
   const compactionPrompt = installCompactionPrompt(ctx, {
     resolve: (sessionId) =>
-      compactionSeamEnabled(liveValue<string | boolean>(config.compaction, true))
+      liveValue<boolean>(config.compaction, true) !== false
         ? resolveCompaction(sessionId)
         : undefined,
     variables: compactionVariables,
@@ -1540,19 +1517,17 @@ export function apply(ctx: Context, config: Config = {}): void {
   /**
    * Read the index off the row config and put it in force.
    *
-   * On DSH 0.1.7-rc.1 this plugin's own Loader entry is the settings namespace:
-   * the index fields are `volatile()` Config fields, so the Loader hands them to
-   * `apply` as live references and commits every accepted write into those same
-   * references. Reading them is therefore the only read path, and it needs no
-   * settings service at all — which is what keeps the packaged sections in force
-   * on a deployment that composes no settings provider.
+   * The plugin's own Loader entry is the settings namespace: the index fields
+   * are `volatile()` Config fields, so the Loader hands them to `apply` as live
+   * references and commits every accepted write into those same references.
+   * Reading them is therefore the only read path, and it needs no settings
+   * service at all — which is what keeps the packaged sections in force on a
+   * deployment that composes no settings provider.
    */
   const sync = (): void => {
     resolved = {
       entries: liveValue(config.entries, builtinEntries()),
       presets: liveValue(config.presets, []),
-      activePreset: liveValue(config.activePreset, ''),
-      compaction: compactionPointer(liveValue<string | boolean>(config.compaction, true)),
       sources: liveValue(config.sources, []),
       mirror: liveValue(config.mirror, ''),
       proxy: liveValue(config.proxy, { kind: 'none', url: '' }),
@@ -1568,8 +1543,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 
   sync()
   // The Loader commits a settings write into the live references and then
-  // announces it; nothing else notifies the owner, and the older
-  // `settings/updated` event is gone with the registration API.
+  // announces it; nothing else notifies the owner.
   ctx.on('loader/volatile-update', sync)
 
   // Writes still need the settings service: it is the one component that can

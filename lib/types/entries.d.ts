@@ -8,9 +8,8 @@
  * the index in the settings document means the browser gets reads, writes,
  * revision fencing, and the "user overrode this" flag from the shared settings
  * transport, while the bodies stay plain `.md` files a person can edit directly.
- * The same namespace carries the presets: named selections that decide injection
- * on their own while one of them is active, so a single `activePreset` write
- * swaps the whole set without touching any entry.
+ * The same namespace carries the presets: named selections of section entries.
+ * Which preset is in force is stored per session, not in this shared document.
  *
  * Entry bodies live either as plain `.md` files a person can edit directly, or
  * as one markdown file shipped with this package: a fresh install starts with
@@ -57,11 +56,10 @@ export interface PromptEntry {
      */
     source?: string;
     /**
-     * What this entry feeds. Absent means a system-prompt section, which is what
-     * every entry was before this field existed; `compaction` means the body
-     * replaces the instruction a context compaction sends to its summarizer, so it
-     * registers no section and only the session's manual `compaction` choice puts it in
-     * force.
+     * What this entry feeds. Absent means a system-prompt section; `compaction`
+     * means the body replaces the instruction a context compaction sends to its
+     * summarizer, so it registers no section and only the session's manual
+     * `compaction` choice puts it in force.
      *
      * Written only when it is `compaction`: a stored `kind: 'section'` on every
      * entry would be a phantom field on disk, the same reason `source` has no
@@ -198,24 +196,6 @@ export declare function parseEntries(raw: unknown): PromptEntry[];
  */
 export declare function parsePresets(raw: unknown): PromptPreset[];
 /**
- * The id of the preset in force.
- * @param raw - the resolved `activePreset` field.
- * @returns the configured id, or `''` when the deployment runs without a preset.
- */
-export declare function activePresetOf(raw: unknown): string;
-/**
- * The id of the compaction instruction in force.
- *
- * Read exactly like {@link activePresetOf}: an absent, empty, or unusable value
- * means `''`, which is "the instruction DSH itself ships". A preset's own
- * pointer overrides this one while that preset is active, so the caller decides
- * which of the two it is asking about.
- *
- * @param raw - the resolved `compaction` field.
- * @returns the configured entry id, or `''` when the stock instruction stands.
- */
-export declare function activeCompactionOf(raw: unknown): string;
-/**
  * Build the `prompt-manager` namespace schema.
  *
  * @param factory - the schemastery factory loaded at mount.
@@ -226,44 +206,18 @@ export declare function buildIndexSchema(factory: SchemaFactory): unknown;
 /**
  * The row-config schema the Loader resolves for this plugin.
  *
- * DSH 0.1.7-rc.1 deleted `settings.register`, so a plugin no longer owns a
- * settings namespace: the namespace is the plugin's own Loader entry, and the
- * index it carries travels as `volatile()` Config fields. Every index field is
- * therefore declared here and marked live — a field that is not volatile cannot
- * be written through the settings service at all, and the browser half's
+ * The namespace is the plugin's own Loader entry, and the index it carries
+ * travels as `volatile()` Config fields. Every index field is therefore declared
+ * here and marked live — a field that is not volatile cannot be written through
+ * the settings service at all, and the browser half's
  * `configForms.get(entryId)` has nothing to read without them.
  *
  * The built-in entries are the schema default, which is exactly what the old
  * `base` layer meant: a deployment that never configured an index still gets the
  * packaged sections.
  *
- * One key carries two meanings, because 0.1.7 forces the row config and the
- * index into one object. `compaction` is the documented row switch (`false`
- * turns the seam off, `true`/absent leaves it on) and, historically, the index's
- * pointer to the entry holding the instruction. Both must keep validating: a
- * boolean is the switch, a string is the legacy pointer, and nothing else. The
- * legacy importer writes whole `settings.yaml` sections into this config, so
- * refusing the string would strand every existing index in `settings.yaml.imported`.
- *
  * @param factory - the schemastery factory loaded at mount.
  * @returns the schema the Loader resolves, with every index field live.
  */
 export declare function buildConfigSchema(factory: SchemaFactory): unknown;
-/**
- * The row switch for the compaction seam, read off the one field that carries it.
- *
- * `false` is the documented "another row owns this seam" answer; everything else
- * — the default, a legacy index pointer, an unset value — leaves the seam on.
- *
- * @param value - the resolved `compaction` config field.
- * @returns whether this plugin may replace the instruction.
- */
-export declare function compactionSeamEnabled(value: unknown): boolean;
-/**
- * The legacy index pointer at the `compaction` key, when the deployment wrote one.
- *
- * @param value - the resolved `compaction` config field.
- * @returns the entry id the pointer names, or `''` when the field is the switch.
- */
-export declare function compactionPointer(value: unknown): string;
 //# sourceMappingURL=entries.d.ts.map

@@ -39,12 +39,11 @@ const PACKAGE_NAME = JSON.parse(
 /** Index the fake settings scope serves. */
 const ENTRIES = [
   { id: 'alpha', title: '第一条', order: 10, enabled: true },
-  // The settings schema resolves a missing source to an empty string, so a
-  // local entry reaches the page like this — and must not read as subscribed.
+  // A local entry can carry an empty source, and must not read as subscribed.
   { id: 'beta', title: '第二条', order: 20, enabled: false, source: '' },
   { id: 'note', title: '补充说明', order: 40, enabled: true },
   // A compaction entry: it never becomes a system prompt section, so it carries
-  // no meaningful `enabled` flag and only the entry-level pointer can make it
+  // no meaningful `enabled` flag and only a session's own choice can make it
   // live. `kind` is the whole difference from a section entry. Its title is
   // deliberately not the badge's text, so a page that echoed one for the other
   // would be caught.
@@ -61,8 +60,8 @@ const SUBSCRIPTIONS = [
 
 /** Presets the Host reports for the presets page and the composer chip. */
 const PRESETS = [
-  { id: 'ctf', name: 'CTF 作业', entries: ['alpha', 'beta'], compaction: 'compact-zh' },
-  { id: 'plain', name: '日常', entries: [], compaction: '' },
+  { id: 'ctf', name: 'CTF 作业', entries: ['alpha', 'beta'] },
+  { id: 'plain', name: '日常', entries: [] },
 ]
 
 /** The pack the export route answers with, as text. */
@@ -99,12 +98,7 @@ const MARKDOWN = 'stub-markdown'
 /** Name of the stub element the kebab menu renders as. */
 const MENU = 'stub-menu'
 
-/**
- * A `React.memo`-shaped component: an object carrying `$$typeof`, not a
- * function. The shell's real `MarkdownText` is a memo, and a bundle that only
- * accepts callables silently degrades to plain text — so the stub mirrors that
- * shape and the walker below unwraps it the way React does.
- */
+/** A `React.memo`-shaped component; the walker below unwraps it the way React does. */
 function memo(render) {
   return { $$typeof: Symbol.for('react.memo'), type: render }
 }
@@ -115,11 +109,11 @@ const primitivesStub = {
   MarkdownText: memo((props) => ({ type: MARKDOWN, props, children: [] })),
   Button: (props) => ({ type: 'stub-button', props, children: props.children ?? [] }),
   Menu: (props) => ({ type: MENU, props, children: [] }),
-  IconEllipsisOutline16: (props) => ({ type: 'stub-icon', props: props ?? {}, children: [] }),
-  IconEditOutline16: (props) => ({ type: 'stub-icon', props: props ?? {}, children: [] }),
-  IconTrashOutline16: (props) => ({ type: 'stub-icon', props: props ?? {}, children: [] }),
-  IconCheckOutline16: (props) => ({ type: 'stub-icon', props: props ?? {}, children: [] }),
-  IconCloseOutline16: (props) => ({ type: 'stub-icon', props: props ?? {}, children: [] }),
+  IconEllipsisOutlineRegular: (props) => ({ type: 'stub-icon', props: props ?? {}, children: [] }),
+  IconEditOutlineRegular: (props) => ({ type: 'stub-icon', props: props ?? {}, children: [] }),
+  IconTrashOutlineRegular: (props) => ({ type: 'stub-icon', props: props ?? {}, children: [] }),
+  IconRefreshOutlineRegular: (props) => ({ type: 'stub-icon', props: props ?? {}, children: [] }),
+  IconPlusOutlineRegular: (props) => ({ type: 'stub-icon', props: props ?? {}, children: [] }),
 }
 
 /** `document` stub good enough for style injection. */
@@ -223,20 +217,16 @@ let STATUS = {
 /**
  * Fields whose next settings write the Host refuses.
  *
- * DSH 0.1.7's form answers `false` for a refused write instead of rejecting, and
- * it does not publish the value it refused. A fixture that always resolved and
- * always published could not tell a save from a refusal, which is exactly how
- * the false-success reports in this bundle went unnoticed.
+ * The form answers `false` for a refused write instead of rejecting, and it
+ * does not publish the value it refused. A fixture that always resolved and
+ * always published could not tell a save from a refusal.
  */
 const refusedFields = new Set()
 
 /**
  * Whether the form answers no verdict at all — the shape of a provider that is
- * outside the published contract.
- *
- * DSH 0.1.7's form answers a boolean on every path, so this is a boundary rather
- * than a mode: it stands for any form that takes a write and resolves nothing.
- * Silence is not an acceptance, and the page must not read it as one.
+ * outside the published contract. Silence is not an acceptance, and the page
+ * must not read it as one.
  */
 let answerlessWrites = false
 
@@ -249,7 +239,7 @@ const scope = {
     writable: true,
     mode: 'host',
     revision: 3,
-    value: { entries: ENTRIES, presets: [], activePreset: '', compaction: '' },
+    value: { entries: ENTRIES, presets: [], compaction: true },
     // The composition base layer, empty because the plugin ships no entries.
     base: { entries: [] },
     user: {},
@@ -471,7 +461,7 @@ function materialize(React) {
   window.__ModuleLoader__ = { load: (entry) => { captured = entry } }
   const requireStub = (specifier) => {
     if (specifier === 'react') return React
-    if (specifier === '@deepseek-ai/dsh-client-ui-primitives') return primitivesStub
+    if (specifier === '@deepseek-ai/dsh-client-ui-primitives/client') return primitivesStub
     throw new Error(`the bundle must not require ${specifier}`)
   }
   // eslint-disable-next-line no-new-func -- the bundle is a classic script, not a module
@@ -775,10 +765,10 @@ assert.ok(inspect(renderer.tree).text.includes('还没有订阅来的提示词')
 tabButton('全部').props.onClick()
 await renderer.settle()
 
-// A compaction entry carries no switch: its `enabled` flag decides nothing, and the
-// pointer that used to make it live is chosen per conversation now. The row says
-// where that choice lives instead, which is one note rather than one control that
-// writes a field nobody reads.
+// A compaction entry carries no switch: its `enabled` flag decides nothing, and a
+// session's own panel chooses when it is used. The row says where that choice
+// lives instead, which is one note rather than one control that writes a field
+// nobody reads.
 const switches = inspect(tree, SWITCH).nodes
 assert.equal(
   switches.length,
@@ -1402,7 +1392,7 @@ assert.equal(
 
 // ── preset packs ────────────────────────────────────────────────────────────
 
-scope.state = { ...scope.state, value: { entries: ENTRIES, presets: PRESETS, activePreset: '' } }
+scope.state = { ...scope.state, value: { entries: ENTRIES, presets: PRESETS } }
 presetRenderer.mount(presetSection, { scope })
 await presetRenderer.settle()
 
@@ -1457,12 +1447,11 @@ assert.ok(presetText().includes('notes.txt 不是 JSON 文件'), 'and the page s
 // ── the compaction entry is a row of its own kind ─────────────────────────────
 
 // The compaction instruction lives in the same index as every section, but it is
-// not one: its `enabled` flag decides nothing, so its switch is bound to the pointer
-// instead — and its state dot answers the same question the switch does, whether the
-// compaction pointer is aimed at it right now.
+// not one: its `enabled` flag decides nothing, and a session's own selection
+// panel decides when it is used.
 scope.state = {
   ...scope.state,
-  value: { entries: ENTRIES, presets: PRESETS, activePreset: '', compaction: '' },
+  value: { entries: ENTRIES, presets: PRESETS, compaction: true },
 }
 const compactRenderer = createRenderer()
 const compactSection = materialize(compactRenderer.React).registrations[0].component
@@ -1497,10 +1486,10 @@ assert.ok(
 
 const compactRow = rowFor(compactRenderer.tree, '压缩指令')
 assert.ok(compactRow !== undefined, 'the compaction entry must be listed like every other entry')
-// No switch, and no pointer action. A compaction entry's `enabled` flag decides
-// nothing — `reconcile()` never gives it a system-prompt section — and the pointer
-// that used to make it live is one file per conversation now. A control here could
-// only write a field nothing reads, so the row says where that choice is made.
+// No switch or activation action. A compaction entry's `enabled` flag decides
+// nothing — `reconcile()` never gives it a system-prompt section — and the
+// selection lives in one file per conversation. A control here could only write
+// a field nothing reads, so the row says where that choice is made.
 assert.equal(inspect(compactRow, SWITCH).nodes.length, 0, 'a compaction row must offer no switch')
 assert.ok(textOf(compactRow).includes('每会话自选'), 'and it must say where the choice is made instead')
 assert.ok(dotClass(compactRenderer.tree, '压缩指令').includes('--idle'), 'a compaction entry is not in force on this page at all')
@@ -1514,7 +1503,7 @@ assert.deepEqual(
 )
 assert.deepEqual(
   compactMenu.props.items.map((candidate) => candidate.icon && candidate.icon.type),
-  [primitivesStub.IconEditOutline16, primitivesStub.IconTrashOutline16],
+  [primitivesStub.IconEditOutlineRegular, primitivesStub.IconTrashOutlineRegular],
   'every action must carry an icon, and neither of them is a way to make this the instruction',
 )
 assert.equal(item(compactMenu, 'current'), undefined, 'there is no 设为当前 to reach for')
@@ -1525,17 +1514,12 @@ assert.deepEqual(
   'a section row keeps exactly its two actions',
 )
 
-// The document's two pointers are still sitting in the namespace here, and this page
-// is unmoved by them: neither one decides anything any more. What the page can still
-// honestly report is what the Host has actually done, which is the counters.
+// What the page can honestly report is what the Host has actually done: the
+// counters, not which instruction a conversation chose.
 STATUS = { ...STATUS, compaction: { matches: 2, replacements: 1, lastReplacedAt: '2026-09-12T03:00:00.000Z', characters: 1234 } }
-scope.state = {
-  ...scope.state,
-  value: { ...scope.state.value, activePreset: 'ctf', compaction: 'compact-zh' },
-}
 compactRenderer.mount(compactSection, { scope })
 await compactRenderer.settle()
-assert.ok(dotClass(compactRenderer.tree, '压缩指令').includes('--idle'), 'a pointer in the document puts nothing in force on this page')
+assert.ok(dotClass(compactRenderer.tree, '压缩指令').includes('--idle'), 'the compaction row is idle on this page')
 assert.equal(inspect(rowFor(compactRenderer.tree, '压缩指令'), SWITCH).nodes.length, 0, 'and still offers no switch to change it')
 assert.ok(
   compactText().includes('压缩指令：每个会话自己选'),
@@ -1543,9 +1527,8 @@ assert.ok(
 )
 assert.ok(compactText().includes('已替换 1 次'), 'while still reporting what the Host has really done')
 
-// The same holds with no combination in the document at all: the row does not change
-// shape, because there is nothing here for a combination to override.
-scope.state = { ...scope.state, value: { entries: ENTRIES, presets: PRESETS, activePreset: '', compaction: '' } }
+// The row shape is the same regardless of the configured combinations.
+scope.state = { ...scope.state, value: { entries: ENTRIES, presets: PRESETS, compaction: true } }
 compactRenderer.mount(compactSection, { scope })
 await compactRenderer.settle()
 assert.ok(dotClass(compactRenderer.tree, '压缩指令').includes('--idle'), 'an empty document left the row exactly where it was')
@@ -1563,9 +1546,8 @@ const toList = async () => {
 
 // A new compaction instruction is a draft, exactly like a new section: an id is
 // taken and the editor opens on it, but nothing reaches the index until the person
-// saves. The entry does have to exist before the pointer can name it, so those two
-// writes happen together at save time — which is also what keeps "never mind" from
-// leaving a blank instruction in the list for the pointer to aim at.
+// saves. The entry has to exist before a session can pick it, so the body and
+// index writes happen together at save time.
 const addCompactWrites = writes.length
 const addCompactRequests = requests.length
 const addCompactButton = button(compactRenderer.tree, '新增压缩指令')
@@ -1581,7 +1563,7 @@ assert.equal(writes.length, addCompactWrites, 'and nothing is written to the ind
 // The editor opens on it holding an empty body: the instruction this replaces is
 // DSH's own text and is not readable from here, so the page does not invent a
 // starting point that would go stale behind it. An empty body is also inert —
-// the pointer keeps falling back to DSH's instruction until one is written.
+// a session choosing it keeps DSH's instruction until one is written.
 assert.ok(compactText().includes('编辑「压缩指令」'), 'and the editor opens on the draft the id was taken for')
 const freshBody = inspect(compactRenderer.tree, 'textarea').nodes[0]
 assert.equal(
@@ -1601,8 +1583,8 @@ assert.ok(
   `and it must say where that choice is made instead, got: ${compactText()}`,
 )
 
-// Backing out is the whole point of a draft: it must leave the index and the pointer
-// exactly as they were, and say which draft it is throwing away.
+// Backing out is the whole point of a draft: it must leave the index exactly as
+// it was, and say which draft it is throwing away.
 const discards = []
 windowStub.confirm = (message) => { discards.push(message); return true }
 const discardWrites = writes.length
@@ -1642,14 +1624,9 @@ assert.equal(freshEntry.kind, 'compaction', 'marked as a compaction instruction'
 assert.equal(freshEntry.enabled, false, 'and keeps the switch a section would have, switched off')
 assert.ok(freshEntry.order > 90, 'placed after the entries that already exist')
 assert.equal(
-  savedWrites.some((write) => write.field === 'compaction'),
-  false,
-  'and nothing aims it: which instruction a conversation sends is that conversation\'s choice',
-)
-assert.equal(
-  savedWrites.some((write) => write.field === 'activePreset'),
-  false,
-  'so no combination is put in force on the way past, either',
+  savedWrites.every((write) => write.field === 'entries'),
+  true,
+  'and only the entry index is written: no shared active/compaction field exists',
 )
 assert.ok(
   savedBody.seq < savedIndex.seq,
@@ -1662,13 +1639,11 @@ assert.ok(
 assert.ok(!compactText().includes('尚未保存'), 'so the editor is no longer holding a draft')
 await toList()
 
-// The document's own two pointers are still there, and they change nothing about the
-// save: creating an instruction is one body write and one index write, whoever is
-// using what. That is the difference from the page that used to aim its own pointer
-// while no combination was in force.
+// Creating an instruction while combinations exist is still one body write and
+// one index write; it never changes any session's selection.
 scope.state = {
   ...scope.state,
-  value: { entries: ENTRIES, presets: PRESETS, activePreset: 'ctf', compaction: 'compact-zh' },
+  value: { entries: ENTRIES, presets: PRESETS, compaction: true },
 }
 compactRenderer.mount(compactSection, { scope })
 await compactRenderer.settle()
@@ -1681,12 +1656,12 @@ const underCombo = writes.slice(comboWrites)
 assert.ok(
   underCombo.some((write) => write.field === 'entries'
     && write.value.some((entry) => entry.id === 'new-note' && entry.kind === 'compaction')),
-  'the instruction is created whatever the document says',
+  'the instruction is created in the index',
 )
 assert.equal(
-  underCombo.some((write) => write.field === 'compaction'),
-  false,
-  'and the document pointer is left exactly where it was',
+  underCombo.every((write) => write.field === 'entries'),
+  true,
+  'and no other settings field is written',
 )
 assert.ok(
   compactText().includes('想让某个会话用它'),
@@ -1716,7 +1691,7 @@ assert.ok(inspect(capRenderer.tree).text.includes('最多'), 'and the page says 
 STATUS = { ...STATUS, maxEntries: 50 }
 
 // Back to the fixture index for the cases below.
-scope.state = { ...scope.state, value: { ...scope.state.value, entries: ENTRIES, compaction: '' } }
+scope.state = { ...scope.state, value: { ...scope.state.value, entries: ENTRIES, compaction: true } }
 compactRenderer.mount(compactSection, { scope })
 await compactRenderer.settle()
 
@@ -1726,7 +1701,7 @@ await compactRenderer.settle()
 const openRow = (tree, title) => inspect(rowFor(tree, title), 'button').nodes
   .find((node) => String(node.props.className ?? '').includes('__cardMain'))
 
-scope.state = { ...scope.state, value: { entries: ENTRIES, presets: PRESETS, activePreset: '', compaction: '' } }
+scope.state = { ...scope.state, value: { entries: ENTRIES, presets: PRESETS, compaction: true } }
 compactRenderer.mount(compactSection, { scope })
 await compactRenderer.settle()
 openRow(compactRenderer.tree, '压缩指令').props.onClick()
@@ -1739,8 +1714,7 @@ assert.ok(compactText().includes('system prompt'), 'and says it is not one of th
 assert.equal(inspect(compactRenderer.tree, 'textarea').nodes.length, 1, 'while the body field is the same field a section uses')
 
 // The editor is where the text is written, and nowhere a conversation's choice is
-// made: no button here may aim the document's pointer at this entry, in either
-// direction, because that write could not reach the compaction it promises to.
+// made: no button here may try to activate this entry for every conversation.
 assert.equal(button(compactRenderer.tree, '设为当前'), undefined, 'the editor must not offer to make this current')
 assert.equal(button(compactRenderer.tree, '取消当前'), undefined, 'nor to take it back out')
 assert.ok(
@@ -1782,7 +1756,7 @@ assert.ok(
 // What an entry *is* cannot be changed after the fact: it is settled by the button that
 // created it, and the editor of a section offers no way to make it an instruction — so
 // the two kinds cannot be swapped by a stray click.
-scope.state = { ...scope.state, value: { entries: ENTRIES, presets: PRESETS, activePreset: '', compaction: '' } }
+scope.state = { ...scope.state, value: { entries: ENTRIES, presets: PRESETS, compaction: true } }
 compactRenderer.mount(compactSection, { scope })
 await compactRenderer.settle()
 await toList()
@@ -1795,14 +1769,12 @@ assert.equal(
   'and its editor offers no way to turn it into a compaction instruction',
 )
 
-// Deleting the instruction is the same shape: the body file, then the index. The
-// document's own pointer — aimed at this very entry here — is not this page's to move.
-// A conversation that had chosen the id keeps it in its own file and reads it as
-// naming nothing, which is what the Host does with any id that is gone, and it says so
-// once rather than at every compaction.
+// Deleting the instruction is the same shape: the body file, then the index. A
+// conversation that had chosen the id keeps it in its own file and reads it as
+// naming nothing, which is what the Host does with any id that is gone.
 scope.state = {
   ...scope.state,
-  value: { entries: ENTRIES, presets: PRESETS, activePreset: 'ctf', compaction: 'compact-zh' },
+  value: { entries: ENTRIES, presets: PRESETS, compaction: true },
 }
 compactRenderer.mount(compactSection, { scope })
 await compactRenderer.settle()
@@ -1821,9 +1793,9 @@ assert.equal(
   'and it is the instruction that went',
 )
 assert.equal(
-  dropWrites.some((write) => write.field === 'compaction' || write.field === 'activePreset'),
-  false,
-  'while neither pointer in the document is touched: no conversation\'s choice lives there',
+  dropWrites.every((write) => write.field === 'entries'),
+  true,
+  'and no shared settings field is written',
 )
 
 // Back to the fixture index and the list for the cases below.
@@ -1832,13 +1804,13 @@ compactRenderer.mount(compactSection, { scope })
 await compactRenderer.settle()
 await toList()
 
-// ── presets expose sections only, including when old metadata is present ─────
+// ── presets expose sections only ──────────────────────────────────────────────
 
 scope.state = { ...scope.state, value: {
   entries: ENTRIES,
   presets: [
-    { id: 'ctf', name: 'CTF 作业', entries: ['alpha', 'beta', 'compact-zh'], compaction: 'compact-zh' },
-    { id: 'plain', name: '日常', entries: [], compaction: 'compact-zh' },
+    { id: 'ctf', name: 'CTF 作业', entries: ['alpha', 'beta', 'compact-zh'] },
+    { id: 'plain', name: '日常', entries: [] },
   ],
 } }
 const comboRenderer = createRenderer()
@@ -1867,17 +1839,9 @@ const savedPresets = writes.slice(stageBefore).find((write) => write.field === '
 assert.deepEqual(savedPresets.value, [
   { id: 'ctf', name: 'CTF 作业（修改）', entries: ['alpha', 'beta'] },
   { id: 'plain', name: '日常', entries: [] },
-], 'saving must keep section membership and remove all old compression bindings')
+], 'saving must keep only section membership')
 assert.equal(JSON.stringify([...CHOICES]), choicesBeforePresetEdit, 'editing preset definitions must not rewrite session compression choices')
-assert.ok(scope.state.value.entries.some((entry) => entry.id === 'compact-zh' && entry.kind === 'compaction'), 'removing a preset binding must not delete the independent compression entry')
-
-scope.state = { ...scope.state, value: { ...scope.state.value, presets: [{ id: 'ctf', name: 'CTF 作业', entries: ['alpha'], compaction: 'gone' }] } }
-comboRenderer.mount(comboSection, { scope })
-await comboRenderer.settle()
-openRow(comboRenderer.tree, 'CTF 作业').props.onClick()
-await comboRenderer.settle()
-assert.equal(inspect(comboRenderer.tree, 'select').nodes.length, 0, 'a stale legacy pointer must not restore the removed selector')
-assert.ok(!inspect(comboRenderer.tree).text.includes('gone'), 'unused legacy compression metadata is ignored')
+assert.ok(scope.state.value.entries.some((entry) => entry.id === 'compact-zh' && entry.kind === 'compaction'), 'editing a preset must not delete the independent compression entry')
 
 // ── what the Host reports about compaction ────────────────────────────────────
 
@@ -1906,7 +1870,7 @@ assert.ok(
 assert.equal(
   replacedText.includes('压缩指令：压缩指令（中文版）'),
   false,
-  'and must not name one, whatever the document pointer happens to hold',
+  'and must not name one: that choice belongs to each conversation',
 )
 assert.ok(replacedText.includes('已替换 1 次'), 'while still reporting how often it has replaced the built-in text')
 assert.ok(
@@ -2081,7 +2045,7 @@ writeRefusal = null
 
 // ── a refused settings write is not a save ────────────────────────────────────
 //
-// DSH 0.1.7's form answers `false` when the Host refuses a write; it does not
+// The settings form answers `false` when the Host refuses a write; it does not
 // reject. A page that only catches throws therefore tells a person their change
 // landed when nothing was stored. Every writer below is driven through a refusal
 // and then through the same action again once the Host accepts it: the retry is
@@ -2089,7 +2053,7 @@ writeRefusal = null
 // the refusal itself.
 
 /** The document every refusal case starts from. */
-const REFUSAL_DOCUMENT = { entries: ENTRIES, presets: PRESETS, activePreset: '', compaction: '' }
+const REFUSAL_DOCUMENT = { entries: ENTRIES, presets: PRESETS, compaction: true }
 
 /**
  * Mount a fresh section over the shared stub scope.
@@ -2316,8 +2280,7 @@ const countRequests = (method, includes = '') => requests.filter((request) => re
     entries: [...ENTRIES, { id: 'src-a-a', title: '订阅来的', order: 60, enabled: true, source: 'src-a' }],
     sources: [{ id: 'src-a', repo: 'o/r', ref: 'main', mirror: '', enabled: true }],
     presets: [],
-    activePreset: '',
-    compaction: '',
+    compaction: true,
   })
   inspect(refused.tree, 'button').nodes.find((node) => textOf(node).includes('订阅来的')).props.onClick()
   await refused.settle()
@@ -2346,8 +2309,7 @@ const countRequests = (method, includes = '') => requests.filter((request) => re
     entries: [...ENTRIES, { id: 'o-r-a', title: '订阅来的', order: 60, enabled: true, source: 'o-r' }],
     sources: [{ id: 'o-r', repo: 'o/r', ref: 'main', mirror: 'https://gh-proxy.example', enabled: true }],
     presets: [],
-    activePreset: '',
-    compaction: '',
+    compaction: true,
   }
   const refused = await freshRenderer(subscribed)
   button(refused.tree, '来源（').props.onClick()
@@ -2397,7 +2359,7 @@ const countRequests = (method, includes = '') => requests.filter((request) => re
 }
 
 // A form that answers nothing at all is not a form that said yes. This is the
-// provider boundary rather than a DSH mode: 0.1.7's form answers a boolean on every
+// provider boundary rather than a DSH mode: the form answers a boolean on every
 // path, so silence means the page has no verdict — and no verdict is not a save.
 {
   const refused = await freshRenderer(REFUSAL_DOCUMENT)

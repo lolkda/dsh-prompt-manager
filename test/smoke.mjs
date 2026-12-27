@@ -23,7 +23,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { MAX_PROBES, ROUTE_PREFIX, SETTINGS_NAMESPACE, apply, environmentFacts, inject, name, resolveHarnessHome } from '../lib/index.js'
-import { activeCompactionOf, activePresetOf, buildIndexSchema, parseEntries, parsePresets } from '../lib/entries.js'
+import { buildIndexSchema, parseEntries, parsePresets } from '../lib/entries.js'
 import { ESCAPE_MARK } from '../lib/guard.js'
 import { bodyHash } from '../lib/store.js'
 import { fakeSettings as fakeSettingsFixture, mountable } from './helpers/settings-source.mjs'
@@ -73,11 +73,10 @@ async function settle() {
  * A stand-in `settings` service, plus the fixture that drives the volatile
  * index fields the Loader would otherwise commit into.
  *
- * DSH 0.1.7 deleted `settings.register`: the plugin's own Loader entry is the
- * namespace, the index travels as `volatile()` Config fields, and a committed
- * write moves those references and announces `loader/volatile-update`. The
- * fixture reproduces exactly that, so `state.value = document` is the same act
- * as a committed settings write.
+ * The plugin's own Loader entry is the namespace, the index travels as
+ * `volatile()` Config fields, and a committed write moves those references and
+ * announces `loader/volatile-update`. The fixture reproduces exactly that, so
+ * `state.value = document` is the same act as a committed settings write.
  * @param initial - the document to report before a mount attaches a config.
  * @returns the plugin to mount and the state it exposes.
  */
@@ -239,10 +238,8 @@ try {
   // DSH's agent-loop owns these providers; use their contracts without mounting
   // the entire agent runtime. The actual registry and prompt-manager render below.
   //
-  // Only `model` and `provider`: that is what `@deepseek-ai/dsh-agent-loop`
-  // 0.2.1-alpha.x registers. It registered `cwd` as well up to 0.2.0-rc.2, so a
-  // fixture that still registers it would hide the very gap these assertions are
-  // about — a `{{cwd}}` body is then left to the plugin, not to the host.
+  // Only `model` and `provider`: a `{{cwd}}` body is then left to the plugin,
+  // which fills the session's directory from the assembly context.
   const hostModelVariables = {
     name: 'session-variables',
     inject: ['systemPrompt'],
@@ -330,8 +327,8 @@ try {
 
   // ── a host that still registers cwd keeps deciding what it means ────────────
 
-  // 0.2.0-rc.2 hosts register the reference themselves. Filling the table must
-  // never turn into overriding someone else's provider.
+  // A host that registers the reference itself must keep its own value.
+  // Filling the table must never turn into overriding someone else's provider.
   const hostRoutes = []
   const hostOwned = await assembleWith({}, BARE, [fakeWebServer(hostRoutes), hostModelVariables, {
     name: 'host-cwd',
@@ -594,9 +591,8 @@ try {
   )
 
   // The other member that never injects: one that is in the index, but is a
-  // compaction instruction. The page's type switch is what creates this — a
-  // preset still lists the id it used to inject as a section — and the symptom is
-  // one prompt quietly missing from the prompt, which is worth one log line.
+  // compaction instruction. A hand-edited preset listing such an id would
+  // silently lose one prompt, which is worth one log line.
   const misplacedBefore = driven.warnings.length
   writeBody('compact-zh', 'COMPACT-BODY')
   settings.state.value = {
@@ -783,9 +779,6 @@ try {
   assert.equal(withPresets[0].name, '好的', 'the first preset with an id wins')
   assert.equal(withPresets[1].name, 'unnamed', 'a preset with no name must fall back to its id')
   assert.equal(parsePresets('nonsense').length, 0, 'a preset list that is not a list must read as empty')
-  assert.equal(activePresetOf('  full  '), 'full', 'the active id must be trimmed')
-  assert.equal(activePresetOf(7), '', 'a non-string active id must read as no preset')
-
   // ── the real namespace schema, when schemastery is resolvable ───────────────
 
   let schemaNote = 'skipped (schemastery not resolvable from here)'
@@ -806,13 +799,11 @@ try {
     assert.equal(subscribedEntry.entries[0].source, 'src-a', 'a subscribed entry keeps its source')
     assert.equal(resolved.sources.length, 0, 'an absent source list resolves to empty')
     assert.deepEqual(schema({}).presets, [], 'an empty document must resolve to no presets')
-    assert.equal(schema({}).activePreset, '', 'and to no preset in force')
-    const stored = schema({ presets: [{ id: 'ctf', name: 'CTF 作业', entries: ['note'] }], activePreset: 'ctf' })
+    const stored = schema({ presets: [{ id: 'ctf', name: 'CTF 作业', entries: ['note'] }] })
     assert.equal(stored.presets.length, 1, 'the real schema must resolve a stored preset')
     assert.equal(stored.presets[0].id, 'ctf', 'the preset id survives the round trip')
     assert.equal(stored.presets[0].name, 'CTF 作业', 'with its display name')
     assert.deepEqual(stored.presets[0].entries, ['note'], 'and the entries it selects')
-    assert.equal(stored.activePreset, 'ctf', 'the preset in force is part of the document the page reads')
     schemaNote = 'real schemastery resolves the index, the presets, and serializes for the wire'
   } catch (error) {
     schemaNote = `skipped (${error.message})`
@@ -1005,7 +996,6 @@ try {
       { id: 'pack-ctf', title: '契约', order: 30, enabled: true, source: 'pack' },
     ],
     presets: [{ id: 'ctf', name: 'ctf', entries: ['local-one', 'pack-ctf', 'gone-entry'] }],
-    activePreset: '',
     sources: [{ id: 'pack', repo: 'o/r', ref: 'main', mirror: '', enabled: true }],
     mirror: '',
     proxy: { kind: 'none', url: '' },
@@ -1099,8 +1089,7 @@ try {
       ...routeSettings.state.value.entries,
       { id: 'compact-zh', title: '压缩指令', order: 90, enabled: false, kind: 'compaction' },
     ],
-    presets: [{ id: 'ctf', name: 'ctf', entries: ['local-one', 'compact-zh'], compaction: 'compact-zh' }],
-    activePreset: 'ctf',
+    presets: [{ id: 'ctf', name: 'ctf', entries: ['local-one', 'compact-zh'] }],
   }
   routeSettings.state.watcher()
   const manualChoice = (await call({
@@ -1111,25 +1100,24 @@ try {
   })).json()
   assert.equal(manualChoice.compaction, 'compact-zh')
   const carrying = (await call({ url: `${ROUTE_PREFIX}/pack/export?preset=ctf` })).json()
-  assert.deepEqual(carrying.preset, { id: 'ctf', name: 'ctf', entries: ['local-one'] }, 'export must remove old compression bindings and mistaken compression membership')
+  assert.deepEqual(carrying.preset, { id: 'ctf', name: 'ctf', entries: ['local-one'] }, 'export must leave a compaction instruction out of a preset')
   assert.deepEqual(carrying.entries.map((entry) => entry.id), ['local-one'], 'an independent compression body must not be exported with the preset')
 
-  const legacy = {
+  const oldPack = {
     ...carrying,
-    preset: { ...carrying.preset, entries: ['local-one', 'compact-zh'], compaction: 'compact-zh' },
+    preset: { ...carrying.preset, entries: ['local-one', 'compact-zh'] },
     entries: [...carrying.entries, { id: 'compact-zh', title: '压缩指令', order: 90, enabled: false, kind: 'compaction', body: '压缩正文' }],
   }
   const landed = await call({
     method: 'POST',
     url: `${ROUTE_PREFIX}/pack/import`,
     origin: 'http://127.0.0.1:3080',
-    body: JSON.stringify(legacy),
+    body: JSON.stringify(oldPack),
   })
-  assert.equal(landed.state.status, 200, `legacy compression bodies must remain importable, got ${landed.state.body}`)
-  assert.equal(Object.hasOwn(landed.json().preset, 'compaction'), false, 'import must not recreate a preset compression binding')
-  assert.ok(!landed.json().preset.entries.includes('compact-zh-2'), 'the imported compression entry must stay outside the preset')
-  assert.equal(routeSettings.state.value.entries.find((entry) => entry.id === 'compact-zh-2').kind, 'compaction', 'the legacy body must stay an independent compression entry')
-  assert.equal(readFileSync(join(LIVE_ROUTES, 'sections', 'compact-zh-2.md'), 'utf8'), '压缩正文', 'import must preserve the original compression body')
+  assert.equal(landed.state.status, 400, 'a pack carrying a compaction entry must be refused')
+  assert.equal(landed.json().code, 'bad-entry', 'with the entry refusal code')
+  assert.equal(Object.hasOwn(routeSettings.state.value.entries.find((entry) => entry.id === 'compact-zh'), 'kind'), true, 'the host index is untouched')
+  assert.equal(readFileSync(join(LIVE_ROUTES, 'sections', 'compact-zh.md'), 'utf8'), '压缩正文', 'and no imported body is written')
   assert.deepEqual((await call({ url: `${ROUTE_PREFIX}/session/session-pack-manual` })).json(), manualChoice, 'pack operations must leave the existing manual session choice unchanged')
 
   // Native references in an imported body are known without becoming plugin
@@ -1150,13 +1138,8 @@ try {
   // ── a compaction instruction is an entry kind, not a section ─────────────────
   //
   // It shares the index, the body files, and the reference guard with every other
-  // entry, but it reaches the summary call instead of the system prompt. So the
-  // two things that must hold here: it never registers a section, and only a
-  // pointer — not its own switch — decides which one is in force.
-
-  assert.equal(activeCompactionOf(' compaction-zh '), 'compaction-zh', 'the pointer must be trimmed')
-  assert.equal(activeCompactionOf(undefined), '', 'an absent pointer leaves the stock instruction in force')
-  assert.equal(activeCompactionOf(7), '', 'a non-string pointer must read as none')
+  // entry, but it reaches the summary call instead of the system prompt. It never
+  // registers a section, and a session's own manual choice selects it.
 
   const kinds = parseEntries({
     entries: [
@@ -1170,10 +1153,7 @@ try {
   assert.equal(kinds[1].kind, 'compaction', 'a compaction entry keeps its kind')
   assert.equal(kinds[2].kind, undefined, 'an unknown kind must read as a section rather than dropping the entry')
 
-  const chosen = parsePresets([{ id: 'ctf', name: 'ctf', entries: ['plain'], compaction: 'compact-zh' }])
-  assert.deepEqual(chosen, [{ id: 'ctf', name: 'ctf', entries: ['plain'] }], 'legacy compression fields must be ignored when reading presets')
-  assert.deepEqual(parsePresets([{ id: 'bare', name: 'bare', entries: [] }]), [{ id: 'bare', name: 'bare', entries: [] }], 'new presets must not gain a default compression field')
-  assert.deepEqual(parsePresets([{ id: 'bad', name: 'bad', entries: [], compaction: 7 }]), [{ id: 'bad', name: 'bad', entries: [] }], 'even malformed legacy compression metadata is irrelevant to a preset')
+  assert.deepEqual(parsePresets([{ id: 'bare', name: 'bare', entries: [] }]), [{ id: 'bare', name: 'bare', entries: [] }], 'a preset carries only its id, name, and section members')
 
   // The real schema, skipped only when schemastery itself is unresolvable — an
   // assertion failure here must never be swallowed into "skipped".
@@ -1189,19 +1169,20 @@ try {
   } else {
     const stored = compactSchema({
       entries: [{ id: 'compact-zh', title: '压缩指令', order: 90, enabled: false, kind: 'compaction' }],
-      compaction: 'compact-zh',
-      presets: [{ id: 'ctf', name: 'ctf', entries: [], compaction: 'compact-zh' }],
+      presets: [{ id: 'ctf', name: 'ctf', entries: [] }],
     })
     assert.equal(stored.entries[0].kind, 'compaction', 'the schema must resolve a stored compaction entry')
-    assert.equal(stored.compaction, 'compact-zh', 'legacy root metadata remains readable without deciding a session choice')
-    assert.equal(Object.hasOwn(parsePresets(stored.presets)[0], 'compaction'), false, 'a legacy document must resolve to a section-only preset')
     const wire = compactSchema.toJSON()
+    assert.deepEqual(
+      Object.keys(wire.refs[wire.uid].dict).sort(),
+      ['entries', 'mirror', 'presets', 'proxy', 'sources'],
+      'the index schema carries no shared activePreset or compaction pointer',
+    )
     const presetListSchema = wire.refs[wire.refs[wire.uid].dict.presets]
     const presetSchema = wire.refs[presetListSchema.inner]
     assert.deepEqual(Object.keys(presetSchema.dict).sort(), ['entries', 'id', 'name'], 'the settings wire must expose no compression field on a preset')
     const plainDoc = compactSchema({ entries: [{ id: 'plain', title: 'x', order: 10, enabled: true }] })
     assert.equal(plainDoc.entries[0].kind, undefined, 'a stored section entry must not gain a kind')
-    assert.equal(plainDoc.compaction, '', 'a document without a pointer must read as the stock instruction')
     assert.equal(
       compactSchema({ presets: [{ id: 'x', name: 'x', entries: [] }] }).presets[0].compaction,
       undefined,
@@ -1217,7 +1198,6 @@ try {
       { id: 'early', title: '先说的', order: 5, enabled: true },
       { id: 'compact-zh', title: '压缩指令', order: 90, enabled: true, kind: 'compaction' },
     ],
-    compaction: 'compact-zh',
   }
   kindSettings.state.watcher()
   const kindRead = await kindDriven.read()

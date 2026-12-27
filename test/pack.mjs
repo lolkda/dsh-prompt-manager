@@ -40,7 +40,7 @@ const subscribed = {
 }
 
 const pack = buildPack({
-  preset: { id: 'ctf', name: 'ctf', entries: ['env', 'lolkda-dsh-prompt-pack-ctf', 'gone-entry'], compaction: '' },
+  preset: { id: 'ctf', name: 'ctf', entries: ['env', 'lolkda-dsh-prompt-pack-ctf', 'gone-entry'] },
   members: [local, subscribed],
   missing: ['gone-entry'],
   pluginName: '@lolkda/dsh-prompt-manager',
@@ -66,7 +66,7 @@ assert.deepEqual(
 // A member with neither body nor source is what a bodyless local entry looks
 // like; the pack has to survive it rather than invent one.
 const bare = buildPack({
-  preset: { id: 'p', name: 'p', entries: ['x'], compaction: '' },
+  preset: { id: 'p', name: 'p', entries: ['x'] },
   members: [{ id: 'x', title: '空条目', order: 0, enabled: false }],
   pluginName: '@lolkda/dsh-prompt-manager',
   pluginVersion: '9.9.9',
@@ -224,7 +224,7 @@ assert.equal(collided.plan.entries[0].renamedFrom, 'env', 'the entry remembers w
 // Two entries in one pack claiming the same id is the same rule, applied twice.
 const doubled = planImport(
   buildPack({
-    preset: { id: 'p', name: 'p', entries: ['dup'], compaction: '' },
+    preset: { id: 'p', name: 'p', entries: ['dup'] },
     members: [
       { id: 'dup', title: '第一份', order: 1, enabled: true, body: 'a' },
       { id: 'dup', title: '第二份', order: 2, enabled: true, body: 'b' },
@@ -249,7 +249,7 @@ assert.deepEqual(
 // title — the one case where the title is the only thing there is to go on.
 const unusable = planImport(
   buildPack({
-    preset: { id: 'p', name: 'p', entries: [], compaction: '' },
+    preset: { id: 'p', name: 'p', entries: [] },
     members: [{ id: 'Not An Id', title: '中文标题', order: 1, enabled: true, body: 'x' }],
     pluginName: '@lolkda/dsh-prompt-manager',
   pluginVersion: '9.9.9',
@@ -298,7 +298,7 @@ const exact = planImport(pack, {
 })
 assert.equal(exact.ok, true, 'a pack that exactly fills the last slots is accepted')
 
-// ── presets carry sections only; legacy compression bodies stay independent ──
+// ── packs carry prompt sections only ─────────────────────────────────────────
 
 const compactionMember = {
   id: 'compact-zh',
@@ -308,54 +308,25 @@ const compactionMember = {
   kind: 'compaction',
   body: '你是压缩引擎，按八节模板输出。',
 }
-const legacyPack = {
+const oldPack = {
   ...pack,
-  preset: { id: 'ctf', name: 'ctf', entries: ['env', 'compact-zh'], compaction: 'compact-zh' },
+  preset: { id: 'ctf', name: 'ctf', entries: ['env', 'compact-zh'] },
   entries: [local, compactionMember],
   missing: [],
 }
-const sectionsOnly = buildPack({
-  preset: legacyPack.preset,
-  members: [local, compactionMember],
-  pluginName: '@lolkda/dsh-prompt-manager',
-  pluginVersion: '9.9.9',
-})
-assert.deepEqual(sectionsOnly.preset, { id: 'ctf', name: 'ctf', entries: ['env'] }, 'new exports must omit legacy compression bindings and members')
-assert.deepEqual(sectionsOnly.entries, [local], 'a preset export must not carry an independent compaction body')
-const reread = parsePack(JSON.parse(JSON.stringify(sectionsOnly)))
-assert.equal(reread.ok, true, 'a section-only pack must read back')
-assert.deepEqual(reread.pack, sectionsOnly, 'the section-only format must round-trip unchanged')
+const oldRead = parsePack(oldPack)
+assert.equal(oldRead.ok, false, 'the removed compaction-entry pack format must be refused')
+assert.equal(oldRead.code, 'bad-entry', 'as an unusable entry')
+assert.match(oldRead.message, /kind/, 'and the message names the removed field')
 
-const legacyRead = parsePack(legacyPack)
-assert.equal(legacyRead.ok, true, 'old version-1 packs must remain readable')
-assert.deepEqual(legacyRead.pack.preset, { id: 'ctf', name: 'ctf', entries: ['env'] }, 'old compression metadata must not bind the imported preset')
-assert.equal(legacyRead.pack.entries[1].kind, 'compaction', 'a legacy compression body must not become a normal section')
-assert.equal(legacyRead.pack.entries[1].body, compactionMember.body, 'legacy bodies are preserved for manual selection')
-
-const manualImport = planImport(legacyPack, { entryIds: [], presetIds: [] })
-assert.equal(manualImport.ok, true)
-assert.deepEqual(manualImport.plan.preset, { id: 'ctf', name: 'ctf', entries: ['env'] }, 'the import planner must also exclude compression membership')
-assert.equal(manualImport.plan.entries[1].kind, 'compaction', 'legacy compression is imported as a standalone entry')
-const movedManual = planImport(legacyRead.pack, { entryIds: ['compact-zh'], presetIds: [] })
-assert.equal(movedManual.ok, true)
-assert.equal(movedManual.plan.entries[1].id, 'compact-zh-2', 'standalone compression still receives a collision-free id')
-assert.equal(movedManual.plan.entries[1].renamedFrom, 'compact-zh')
-assert.deepEqual(movedManual.plan.preset, { id: 'ctf', name: 'ctf', entries: ['env'] }, 'renaming compression must never reattach it to the preset')
-
-const danglingLegacy = parsePack({
+const oldPreset = parsePack({
   format: PACK_FORMAT,
   version: PACK_VERSION,
   preset: { id: 'x', name: 'x', entries: ['a'], compaction: 'gone-instruction' },
   entries: [{ id: 'a', title: 'a', body: 'hello' }],
 })
-assert.equal(danglingLegacy.ok, true, 'an unused legacy pointer must not prevent import')
-const danglingPlan = planImport(danglingLegacy.pack, { entryIds: [], presetIds: [] })
-assert.deepEqual(danglingPlan.plan.preset, { id: 'x', name: 'x', entries: ['a'] }, 'a legacy pointer must be ignored rather than copied or defaulted')
-assert.equal(Object.hasOwn(danglingPlan.plan, 'compactionDropped'), false, 'a preset import no longer reports a compression binding')
-const compressionOnly = parsePack({ ...legacyPack, preset: { ...legacyPack.preset, entries: ['compact-zh'] }, entries: [compactionMember] })
-assert.equal(compressionOnly.ok, true)
-assert.deepEqual(compressionOnly.pack.preset.entries, [], 'an old compression-only selection must become an empty section preset')
-assert.equal(compressionOnly.pack.entries[0].kind, 'compaction', 'its independent compression entry is not lost')
+assert.equal(oldPreset.ok, true, 'unknown extra fields do not change a sections-only pack')
+assert.deepEqual(oldPreset.pack.preset, { id: 'x', name: 'x', entries: ['a'] }, 'a preset carries only its id, name, and section members')
 
 // ── writing the bodies ────────────────────────────────────────────────────────
 
@@ -399,5 +370,5 @@ console.log('  build       local bodies inline, subscriptions by reference, miss
 console.log('  parse       format and version named, bad entries refused by position, unrenderable bodies refused')
 console.log('  recover     unusable ids and orders recovered instead of refused')
 console.log('  plan        free ids kept, taken ids renamed with the preset following, capacity checked first')
-console.log('  compression new exports contain sections only; legacy compression bodies import as standalone entries')
+console.log('  sections    packs carry prompt sections only; compaction entries are refused')
 console.log('  bodies      written in pack order, subscriptions skipped, everything taken back on failure')

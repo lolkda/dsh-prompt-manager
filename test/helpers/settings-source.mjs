@@ -1,8 +1,7 @@
 /**
- * The settings seam DSH 0.1.7-rc.1 actually offers, as a test fixture.
+ * The settings seam DSH 0.4.0-rc.1 offers, as a test fixture.
  *
- * 0.1.7 deleted `settings.register`: a plugin no longer owns a namespace. The
- * namespace IS the plugin's Loader entry, the index travels as `volatile()`
+ * The namespace IS the plugin's Loader entry, the index travels as `volatile()`
  * Config fields, the Loader hands them to `apply` as live references, a write
  * goes through `settings.update(entryId, patch)`, and the Loader announces the
  * committed values with `loader/volatile-update`.
@@ -112,9 +111,9 @@ export function fakeSettings(initial = {}) {
      */
     set value(next) { drive(next) },
     /**
-     * Kept so a test written against the old scope watcher still reads as one
-     * line: under 0.1.7 nothing in the settings service notifies the owner, so
-     * there is nothing to invoke — the commit above is the notification.
+     * Kept so a test can trigger a drive as one line: nothing in the settings
+     * service notifies the owner itself, so the commit above is the
+     * notification.
      */
     watcher() {},
     /**
@@ -167,9 +166,9 @@ export function fakeSettings(initial = {}) {
     apply(ctx) {
       ctx.provide('settings', {
         /**
-         * The one write path 0.1.7 offers: merge editable fields into the entry's
-         * config. The real service persists through the profile patch and the
-         * Loader commits the volatile fields, so the fixture commits them too.
+         * Merge editable fields into the entry's config. The real service
+         * persists through the profile patch and the Loader commits the volatile
+         * fields, so the fixture commits them too.
          * @param ns - profile entry id.
          * @param patch - fields to merge.
          */

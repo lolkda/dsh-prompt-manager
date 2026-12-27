@@ -298,7 +298,7 @@ try {
         ok: true,
         report: {
           entries: [{ id: 'env', title: '本机环境' }],
-          preset: { id: 'ctf', name: 'ctf', entries: ['env'], compaction: '' },
+          preset: { id: 'ctf', name: 'ctf', entries: ['env'] },
           renamed: [],
           noBody: [],
           sourceDropped: [],

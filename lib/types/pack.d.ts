@@ -64,16 +64,6 @@ export interface PackEntry {
     origin?: PackOrigin | undefined;
     /** Present instead of a body when the entry is a subscription. */
     source?: PackSourceRef | undefined;
-    /**
-     * `compaction` when this entry feeds the compaction instruction rather than
-     * the system prompt, absent for an ordinary section.
-     *
-     * Carried because it cannot be recovered from anything else: the body of a
-     * compaction instruction reads exactly like the body of a section, so an
-     * import that dropped this would silently turn it into a section and inject
-     * the summarizer's template into every model step.
-     */
-    kind?: 'compaction' | undefined;
 }
 /** The preset a pack carries. */
 export interface PackPreset {
@@ -130,8 +120,6 @@ export interface PackMember {
     origin?: PackOrigin | undefined;
     /** Subscription origin, when the body belongs to a source. */
     source?: PackSourceRef | undefined;
-    /** `compaction` when this member is the compaction instruction. */
-    kind?: 'compaction' | undefined;
 }
 /** Everything {@link buildPack} needs, all of it already resolved. */
 export interface PackExportInput {
@@ -166,8 +154,6 @@ export interface PackImportEntry {
     source?: string | undefined;
     /** The id this entry had on the exporting machine, when it had to change. */
     renamedFrom?: string | undefined;
-    /** `compaction` when this entry feeds the compaction instruction. */
-    kind?: 'compaction' | undefined;
 }
 /** What an import would do, ready to be checked and then carried out. */
 export interface PackImportPlan {

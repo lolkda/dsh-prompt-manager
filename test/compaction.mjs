@@ -435,11 +435,9 @@ try {
 
   // ── the session's own choice is the only pointer, and it is nobody else's ───
 
-  // Both of the old global pointers are still sitting in the document here, and
-  // both name a *different* instruction: the root `compaction` field and the
-  // preset's obsolete field. Neither may move what this session sends. Preset
-  // switches now write only the preset id, and compression changes only when
-  // this session manually selects it.
+  // The shared settings document holds the catalog only. A different
+  // compaction entry and a preset definition must not move what this session
+  // sends: compression changes only when this session manually selects it.
   const OTHER = 'session-compaction-other'
   writeBody('compact-preset', 'PRESET-BODY')
   settings.state.value = {
@@ -447,16 +445,14 @@ try {
       ...indexWith().entries,
       { id: 'compact-preset', title: '组合用的压缩指令', order: 92, enabled: false, kind: 'compaction' },
     ],
-    compaction: 'compact-preset',
-    presets: [{ id: 'ctf', name: 'ctf', entries: ['note'], compaction: 'compact-preset' }],
-    activePreset: 'ctf',
+    presets: [{ id: 'ctf', name: 'ctf', entries: ['note'] }],
   }
   settings.state.watcher()
   await send(ctx, compactionFor(compactionMessages()))
   assert.equal(
     lastText(adapter.requests.at(-1)),
     'FROZEN-CASE-BODY',
-    'the document pointer and the preset in force decide nothing: the session choice is what is in force',
+    'the catalog alone decides nothing: the session choice is what is in force',
   )
 
   choose(SESSION, { compaction: 'compact-preset' })
@@ -534,14 +530,6 @@ try {
     'a live commit back to true must re-enable the seam without a remount',
   )
 
-  off.state.value = { compaction: 'compact-zh' }
-  await send(switched.ctx, compactionFor(compactionMessages()))
-  assert.equal(
-    lastText(switched.adapter.requests.at(-1)),
-    'SWITCHED-BODY',
-    'the legacy string pointer leaves the seam on: which entry is in force is still the session\'s own choice',
-  )
-
   off.state.value = { compaction: false }
   await send(switched.ctx, compactionFor(compactionMessages()))
   assert.equal(
@@ -566,8 +554,8 @@ try {
   }
   directorySettings.state.watcher()
   choose(SESSION, { compaction: 'compact-cwd' })
-  // The same host shape as `@deepseek-ai/dsh-agent-loop` 0.2.1-alpha.x: no `cwd`
-  // provider, only the model pair, so the plugin has to supply the directory.
+  // The host registers no `cwd` provider here, so the plugin has to supply the
+  // directory from the assembly context.
   await directorySession.ctx.systemPrompt.assemble({
     agent: { session: { id: SESSION, header: { cwd: '/srv/会话 目录/project' } }, options: {} },
   })

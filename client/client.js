@@ -8,9 +8,9 @@
  * panel's narrow column is spent on one thing at a time.
  *
  * The index (title, order, enabled) rides the shared settings transport through
- * `ctx.configForms.get(entryId)` — the entry id being this package's Loader row,
- * which is also the settings namespace on DSH 0.1.7; the bodies ride the plugin's
- * own `/dsh-prompt-manager` route, because they are markdown files on disk.
+ * `ctx.configForms.get(entryId)` — the entry id being this package's Loader row
+ * and settings namespace; the bodies ride the plugin's own
+ * `/dsh-prompt-manager` route, because they are markdown files on disk.
  *
  * Built in the client module system's lazy-CJS factory format by hand, so the
  * package needs no bundler: the factory only requests modules the shell's
@@ -24,7 +24,7 @@ window.__ModuleLoader__.load({
   id: '@lolkda/dsh-prompt-manager',
   factory: (require) => {
     const React = require('react')
-    const primitives = require('@deepseek-ai/dsh-client-ui-primitives')
+    const primitives = require('@deepseek-ai/dsh-client-ui-primitives/client')
 
     const h = React.createElement
 
@@ -90,11 +90,6 @@ window.__ModuleLoader__.load({
 .dsh-prompt-manager__sourceLink:hover{color:var(--dsw-alias-label-primary)}
 .dsh-prompt-manager__iconButton{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:14px;background:0 0;color:var(--dsw-alias-label-secondary);cursor:pointer}
 .dsh-prompt-manager__iconButton:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
-.dsh-prompt-manager__inlineMenu{display:flex;flex-direction:column;gap:2px;padding:6px;margin:0 0 6px 28px;border:.5px solid var(--dsw-alias-border-l3);border-radius:12px}
-.dsh-prompt-manager__inlineMenu button{background:0 0;border:0;padding:6px 8px;border-radius:8px;text-align:left;color:inherit;font:inherit;font-size:13px;cursor:pointer}
-.dsh-prompt-manager__inlineMenu button:hover{background:var(--dsw-alias-interactive-bg-hover)}
-.dsh-prompt-manager__inlineMenu button:disabled{color:var(--dsw-alias-label-quaternary);cursor:default}
-
 /* chip and status dot, as on the model page */
 .dsh-prompt-manager__badge{flex:0 0 auto;padding:1px 6px;border:.5px solid var(--dsw-alias-border-l3);border-radius:4px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}
 /* The compaction badge marks a different claim from the subscribed one — the
@@ -271,9 +266,8 @@ window.__ModuleLoader__.load({
     // another package's wording, and would rot the moment that package changed it.
     // (It also cannot round-trip: a reference-shaped literal in such a copy is
     // refused by the same validator a body goes through.) Empty is the honest
-    // state as well — with no body the pointer falls back to DSH's own
-    // instruction, so a draft that says nothing cannot change what the summarizer
-    // is told.
+    // state as well — with no body a session keeps DSH's own instruction, so a
+    // draft that says nothing cannot change what the summarizer is told.
 
     /** Title a freshly created compaction entry is given. */
     const COMPACTION_TITLE = '压缩指令'
@@ -403,9 +397,8 @@ window.__ModuleLoader__.load({
     /**
      * Whether an entry came from a subscription.
      *
-     * Tested by value, not by presence: the settings schema resolves a missing
-     * source to an empty string, so `'source' in entry` is true for every local
-     * entry as well — which used to badge them all as subscribed.
+     * Tested by value, not by presence: a local entry has no source, and a
+     * hand-edited document may carry an empty one.
      */
     function isSubscribed(entry) {
       return typeof entry.source === 'string' && entry.source.length > 0
@@ -440,41 +433,17 @@ window.__ModuleLoader__.load({
       return false
     }
 
-    /** One shell icon, or nothing when that primitive is missing. */
-    /**
-     * Whether a primitives export can be rendered.
-     *
-     * React's `memo` and `forwardRef` return objects rather than functions — the
-     * shell's `MarkdownText` is a `memo` — so a `typeof === 'function'` check
-     * silently drops exactly the primitive a bundle most wants and degrades to
-     * plain text. Anything React can mount is accepted here.
-     */
-    function isComponent(value) {
-      if (typeof value === 'function') return true
-      return typeof value === 'object' && value !== null && typeof value.$$typeof === 'symbol'
-    }
-
-    /** One shell icon, or nothing when that primitive is missing. */
+    /** One shell icon from the current primitives export set. */
     function icon(name) {
-      const component = primitives[name]
-      return isComponent(component) ? h(component, {}) : undefined
+      return h(primitives[name], { size: 16, 'aria-hidden': 'true' })
     }
 
-    /** A switch control, falling back to a checkbox on a host without the primitive. */
+    /** A switch control drawn by the shell's primitives. */
     function Switch(props) {
-      if (isComponent(primitives.Switch)) {
-        return h(primitives.Switch, {
-          checked: props.checked,
-          label: props.label,
-          disabled: props.disabled,
-          onChange: props.onChange,
-        })
-      }
-      return h('input', {
-        type: 'checkbox',
+      return h(primitives.Switch, {
         checked: props.checked,
+        label: props.label,
         disabled: props.disabled,
-        'aria-label': props.label,
         onChange: props.onChange,
       })
     }
@@ -508,40 +477,29 @@ window.__ModuleLoader__.load({
         disabled: props.disabled,
         onClick: props.onClick,
       }, [
-        icon(props.icon ?? 'IconPlusOutline16') ?? h('span', { key: 'glyph' }, '＋'),
+        icon(props.icon ?? 'IconPlusOutlineRegular'),
         h('span', { key: 'label' }, props.children),
       ])
     }
 
     /**
      * A menu over the shell's `Menu`, anchored to a control of the caller's
-     * choosing, with an inline list as the fallback for a host that predates that
-     * primitive.
+     * choosing.
      * @param props - open state, items, selection handler, label, and anchor node.
      */
     function SlotMenu(props) {
-      if (isComponent(primitives.Menu)) {
-        return h(primitives.Menu, {
-          open: props.open,
-          onClose: props.onClose,
-          items: props.items,
-          onSelect: props.onSelect,
-          // Portal: the settings panel scrolls, and a menu rendered inside it
-          // would be clipped by the panel's own overflow — and the composer's own
-          // stacking is no more forgiving.
-          portal: true,
-          closeOnPointerLeave: true,
-          anchor: props.anchor,
-        })
-      }
-      if (!props.open) return props.anchor
-      return h(React.Fragment, null, props.anchor, h('div', { className: 'dsh-prompt-manager__inlineMenu' },
-        props.items.map((item) => h('button', {
-          key: item.id,
-          type: 'button',
-          disabled: item.disabled === true,
-          onClick: () => props.onSelect(item.id),
-        }, item.label))))
+      return h(primitives.Menu, {
+        open: props.open,
+        onClose: props.onClose,
+        items: props.items,
+        onSelect: props.onSelect,
+        // Portal: the settings panel scrolls, and a menu rendered inside it
+        // would be clipped by the panel's own overflow — and the composer's own
+        // stacking is no more forgiving.
+        portal: true,
+        closeOnPointerLeave: true,
+        anchor: props.anchor,
+      })
     }
 
     /**
@@ -560,7 +518,7 @@ window.__ModuleLoader__.load({
           event.stopPropagation()
           props.onToggle()
         },
-      }, icon('IconEllipsisOutline16') ?? '⋯')
+      }, icon('IconEllipsisOutlineRegular'))
 
       return h(SlotMenu, { ...props, anchor })
     }
@@ -568,16 +526,11 @@ window.__ModuleLoader__.load({
     /** Markdown preview over the shell's own renderer. */
     function Preview(props) {
       if (props.text.length === 0) return h('div', { className: 'dsh-prompt-manager__empty' }, '（空正文：该条目不会注入任何内容）')
-      if (isComponent(primitives.MarkdownText)) {
-        return h(primitives.MarkdownText, {
-          text: props.text,
-          streaming: false,
-          labels: { code: { copyLabel: '复制', copiedLabel: '已复制' }, footnotes: '脚注' },
-        })
-      }
-      // Last resort on a host without the primitive: the raw source, clearly
-      // marked as unrendered so it cannot be mistaken for a real preview.
-      return h('pre', { className: 'dsh-prompt-manager__previewRaw' }, props.text)
+      return h(primitives.MarkdownText, {
+        text: props.text,
+        streaming: false,
+        labels: { code: { copyLabel: '复制', copiedLabel: '已复制' }, footnotes: '脚注' },
+      })
     }
 
     /**
@@ -661,13 +614,12 @@ window.__ModuleLoader__.load({
     /**
      * Write one settings field and report whether the Host accepted it.
      *
-     * The published peer is DSH 0.1.7-rc.1, whose form answers a boolean: `true`
-     * only for a write the Host accepted, `false` for one it refused (it rejects
-     * nothing, and a memory-mode form answers `false` too). Every write in this
-     * bundle goes through here, so exactly one place decides what "accepted" means
-     * and no caller can mistake anything else for a save — including the silence of
-     * a form that answers no verdict at all, which is outside the contract and is
-     * never read as a save.
+     * The form answers a boolean: `true` only for a write the Host accepted,
+     * `false` for one it refused (it rejects nothing, and a memory-mode form
+     * answers `false` too). Every write in this bundle goes through here, so
+     * exactly one place decides what "accepted" means and no caller can mistake
+     * anything else for a save — including the silence of a form that answers no
+     * verdict at all, which is outside the contract and is never read as a save.
      *
      * @param form - this plugin's settings form.
      * @param field - the field to write.
@@ -760,11 +712,9 @@ window.__ModuleLoader__.load({
       const entries = React.useMemo(() => entriesOf(snapshot), [snapshot])
       const configured = React.useMemo(() => sourcesOf(snapshot), [snapshot])
       const presets = React.useMemo(() => presetsOf(snapshot), [snapshot])
-      // Which preset and which compaction instruction are in force are facts about
-      // a *conversation*, not about this deployment, so this page reads neither of
-      // them: the document's `activePreset` and root `compaction` fields stopped
-      // deciding anything when the per-session store arrived, and a page that
-      // reported them would be describing a switch nobody reads.
+      // Which preset and which compaction instruction are in force are facts
+      // about a *conversation*, not about this deployment, so this page reads
+      // neither of them.
       const [view, setView] = React.useState('list')
       const [filter, setFilter] = React.useState('all')
       const [selectedId, setSelectedId] = React.useState(null)
@@ -947,14 +897,12 @@ window.__ModuleLoader__.load({
       }, [entries, store])
 
       /**
-       * Create a compaction instruction, as a draft, and put it in force on save.
+       * Create a compaction instruction as a draft; saving makes it available to
+       * each session's own selection panel.
        *
-       * A compaction entry is the one thing the pointer may name, so the record and
-       * the pointer that names it are written together, at save time, in the only
-       * order that works: body, record, pointer. Writing them here instead — which
-       * is what this page used to do, because a pointer has to name something that
-       * exists — left a blank instruction in the list behind every visit somebody
-       * abandoned, and aimed the pointer at it while it was still blank.
+       * The entry becomes usable only after the session's own selection panel
+       * picks it, so this page creates the record without trying to put it in
+       * force for every conversation.
        */
       const addCompaction = React.useCallback(async () => {
         const cap = store !== null && typeof store.maxEntries === 'number' ? store.maxEntries : null
@@ -1014,8 +962,8 @@ window.__ModuleLoader__.load({
           const nextEntries = draft.isNew
             ? [...entries, compactionDraft
               // A new compaction record carries the switch a section would have,
-              // switched off, because `enabled` decides nothing for it: the pointer
-              // is what makes it live.
+              // switched off, because `enabled` decides nothing for it: a
+              // session's own selection is what makes it live.
               ? { id: draft.id, title: draft.title, order: draft.order, enabled: false, kind: 'compaction' }
               : { id: draft.id, title: draft.title, order: draft.order, enabled: true }]
             : entries.map((entry) => entry.id === draft.id
@@ -1103,8 +1051,7 @@ window.__ModuleLoader__.load({
         try {
           const held = presetDraft.id
           const id = held !== null ? held : (await request('POST', '/preset/id', { title: label })).id
-          // Only section membership belongs to a preset. The normalized records
-          // also omit obsolete compression bindings from an older document.
+          // Only section membership belongs to a preset.
           const next = held !== null
             ? presets.map((preset) => (preset.id === held
               ? { id, name: label, entries: presetDraft.members }
@@ -2224,13 +2171,13 @@ window.__ModuleLoader__.load({
                 open: menuFor === preset.id,
                 label: `更多操作：${preset.name}`,
                 items: [
-                  { id: 'edit', label: '编辑', icon: icon('IconEditOutline16') },
+                  { id: 'edit', label: '编辑', icon: icon('IconEditOutlineRegular') },
                   { id: 'export', label: '导出组合包' },
                   // No "set as current" here any more: which combination is in force
                   // is the conversation's own choice, made from that conversation's
                   // composer, so a switch on this page could only mean "for every
                   // conversation at once" — which is what this change removed.
-                  { id: 'delete', label: '删除', icon: icon('IconTrashOutline16'), disabled: !writable },
+                  { id: 'delete', label: '删除', icon: icon('IconTrashOutlineRegular'), disabled: !writable },
                 ],
                 onToggle: () => setMenuFor(menuFor === preset.id ? null : preset.id),
                 onClose: () => setMenuFor(null),
@@ -2315,10 +2262,8 @@ window.__ModuleLoader__.load({
         // something a click can be trusted to split correctly. Parts are grouped so
         // the label and its link stay adjacent and only the links are underlined.
         //
-        // A compaction entry's switch answers the pointer, so its line does not
-        // restate that state: "当前生效" beside the switch would say one thing twice.
-        // What is left is where the body came from, and — while a combo is in force —
-        // the fact that the combo, not the root pointer, is what answers for it.
+        // A compaction entry's switch answers nothing, so its line does not
+        // restate that state. What is left is where the body came from.
         const meta = compaction
           ? [
             ['本地'],
@@ -2371,10 +2316,10 @@ window.__ModuleLoader__.load({
                 : null,
             // A section's switch answers `enabled`. A compaction entry has no
             // switch: its `enabled` flag decides nothing (`reconcile()` never gives
-            // it a system-prompt section), and the pointer that used to make it live
-            // is now one file per conversation. A control here could only write a
-            // field nothing reads, or speak for every conversation at once — so the
-            // row says where that choice actually lives instead.
+            // it a system-prompt section), and the choice that makes it live is
+            // one file per conversation. A control here could only write a field
+            // nothing reads, or speak for every conversation at once — so the row
+            // says where that choice actually lives instead.
             compaction
               ? h('span', { key: 'switch', className: 'dsh-prompt-manager__note' }, '每会话自选')
               : h(Switch, {
@@ -2389,12 +2334,12 @@ window.__ModuleLoader__.load({
               open: menuFor === entry.id,
               label: `更多操作：${entry.title}`,
               items: [
-                { id: 'edit', label: '编辑', icon: icon('IconEditOutline16') },
+                { id: 'edit', label: '编辑', icon: icon('IconEditOutlineRegular') },
                 // No "set as current" here any more: a compaction instruction is
                 // chosen per conversation, from that conversation's /compression panel, so an
                 // action on this page could only speak for every conversation at
                 // once — the thing this change removed.
-                { id: 'delete', label: '删除', icon: icon('IconTrashOutline16'), disabled: !writable },
+                { id: 'delete', label: '删除', icon: icon('IconTrashOutlineRegular'), disabled: !writable },
               ],
               onToggle: () => setMenuFor(menuFor === entry.id ? null : entry.id),
               onClose: () => setMenuFor(null),
@@ -2518,19 +2463,19 @@ window.__ModuleLoader__.load({
             }, '新增压缩指令'),
             h(AddButton, {
               key: 'sources',
-              icon: 'IconRefreshOutline16',
+              icon: 'IconRefreshOutlineRegular',
               disabled: busy,
               onClick: () => setView('sources'),
             }, `订阅来源（${String(sources.length)}）`),
             h(AddButton, {
               key: 'variables',
-              icon: 'IconEditOutline16',
+              icon: 'IconEditOutlineRegular',
               disabled: busy,
               onClick: () => { setView('variables'); setRunReport(null) },
             }, `变量（${String(knownVariables.length)}）`),
             h(AddButton, {
               key: 'presets',
-              icon: 'IconEditOutline16',
+              icon: 'IconEditOutlineRegular',
               disabled: busy,
               onClick: () => { setView('presets'); setStatus(null); setMenuFor(null) },
             }, `组合（${String(presets.length)}）`),
@@ -2587,10 +2532,9 @@ window.__ModuleLoader__.load({
 
     // `configForms` is a hard requirement: this section is nothing but the
     // index it serves, so a host without the settings domain mounts nothing
-    // rather than rendering controls that cannot persist. DSH 0.1.7 replaced the
-    // per-plugin `settingsScope` service with `configForms`, whose forms are
-    // keyed by Host entry id — which is why the namespace below is this
-    // package's Loader entry id.
+    // rather than rendering controls that cannot persist. Forms are keyed by
+    // Host entry id — which is why the namespace below is this package's Loader
+    // entry id.
     //
     // The command host supplies the session captured when a panel opens.
     const inject = ['slots', 'configForms', 'commandUi']

@@ -4,8 +4,8 @@
  * Loader itself creates.
  *
  * `dsh-settings` serves a settings namespace only for an entry whose
- * `fiber.runtime.Config` is a native schemastery schema with a volatile form. On
- * 0.1.7-rc.1 the Loader imports every entry of the profile concurrently
+ * `fiber.runtime.Config` is a native schemastery schema with a volatile form.
+ * The Loader imports every entry of the profile concurrently
  * (`EntryGroup.update` fans out with `Promise.all`), so this module is evaluated
  * while other graphs are still loading. Anything this module does *synchronously*
  * at that moment shares the window with them — which is why the factory must not
@@ -29,7 +29,7 @@ import test from 'node:test'
 import { mountSystemPrompt } from './helpers/system-prompt.mjs'
 
 /** The index fields the settings surface edits, in the order the schema declares them. */
-const INDEX_FIELDS = ['entries', 'presets', 'activePreset', 'compaction', 'sources', 'mirror', 'proxy']
+const INDEX_FIELDS = ['entries', 'presets', 'compaction', 'sources', 'mirror', 'proxy']
 
 /**
  * Make every synchronous `require()` of an ESM-only dependency fail the way the

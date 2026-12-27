@@ -80,16 +80,6 @@ export interface PackEntry {
   origin?: PackOrigin | undefined
   /** Present instead of a body when the entry is a subscription. */
   source?: PackSourceRef | undefined
-  /**
-   * `compaction` when this entry feeds the compaction instruction rather than
-   * the system prompt, absent for an ordinary section.
-   *
-   * Carried because it cannot be recovered from anything else: the body of a
-   * compaction instruction reads exactly like the body of a section, so an
-   * import that dropped this would silently turn it into a section and inject
-   * the summarizer's template into every model step.
-   */
-  kind?: 'compaction' | undefined
 }
 
 /** The preset a pack carries. */
@@ -155,8 +145,6 @@ export interface PackMember {
   origin?: PackOrigin | undefined
   /** Subscription origin, when the body belongs to a source. */
   source?: PackSourceRef | undefined
-  /** `compaction` when this member is the compaction instruction. */
-  kind?: 'compaction' | undefined
 }
 
 /** Everything {@link buildPack} needs, all of it already resolved. */
@@ -193,8 +181,6 @@ export interface PackImportEntry {
   source?: string | undefined
   /** The id this entry had on the exporting machine, when it had to change. */
   renamedFrom?: string | undefined
-  /** `compaction` when this entry feeds the compaction instruction. */
-  kind?: 'compaction' | undefined
 }
 
 /** What an import would do, ready to be checked and then carried out. */
@@ -258,8 +244,7 @@ export type PackParseResult = { ok: true; pack: PromptPack } | PackRefusal
  * @returns the pack, ready to be serialized.
  */
 export function buildPack(input: PackExportInput): PromptPack {
-  const compressionIds = new Set(input.members.filter((member) => member.kind === 'compaction').map((member) => member.id))
-  const members: PackEntry[] = input.members.filter((member) => member.kind !== 'compaction').map((member) => {
+  const members: PackEntry[] = input.members.map((member) => {
     const carried: PackEntry = {
       id: member.id,
       title: member.title,
@@ -277,7 +262,7 @@ export function buildPack(input: PackExportInput): PromptPack {
   const preset: PackPreset = {
     id: input.preset.id,
     name: input.preset.name,
-    entries: input.preset.entries.filter((id) => !compressionIds.has(id)),
+    entries: [...input.preset.entries],
   }
   return {
     format: PACK_FORMAT,
@@ -286,7 +271,7 @@ export function buildPack(input: PackExportInput): PromptPack {
     generator: { plugin: input.pluginName, pluginVersion: input.pluginVersion },
     preset,
     entries: members,
-    missing: (input.missing ?? []).filter((id) => !compressionIds.has(id)),
+    missing: [...(input.missing ?? [])],
   }
 }
 
@@ -387,9 +372,9 @@ export function parsePack(raw: unknown): PackParseResult {
       order: typeof orderRaw === 'number' && Number.isFinite(orderRaw) ? orderRaw : 0,
       enabled: record['enabled'] === true,
     }
-    // Only the one value this build knows: a hand-edited `kind` of any other
-    // shape reads as an ordinary section, which is what an entry is by default.
-    if (record['kind'] === 'compaction') entry.kind = 'compaction'
+    if (record['kind'] !== undefined) {
+      return refuse('bad-entry', `第 ${String(position)} 条带有 kind 字段：组合包只携带普通提示词，压缩指令不随组合包迁移`)
+    }
     const bodyRaw = record['body']
     if (typeof bodyRaw === 'string') {
       const size = Buffer.byteLength(bodyRaw, 'utf8')
@@ -413,10 +398,9 @@ export function parsePack(raw: unknown): PackParseResult {
     entries.push(entry)
   }
 
-  const compressionIds = new Set(entries.filter((entry) => entry.kind === 'compaction').map((entry) => entry.id))
   const missingRaw = root['missing']
   const missing = Array.isArray(missingRaw)
-    ? missingRaw.filter((id): id is string => typeof id === 'string' && !compressionIds.has(id))
+    ? missingRaw.filter((id): id is string => typeof id === 'string')
     : []
 
   return {
@@ -429,9 +413,8 @@ export function parsePack(raw: unknown): PackParseResult {
       preset: {
         id: textOf(presetRaw['id']) ?? '',
         name: presetName.slice(0, MAX_TITLE_LENGTH),
-        entries: memberIds.filter((id) => !compressionIds.has(id)),
+        entries: memberIds,
       },
-      // Legacy compression bodies remain independent entries for manual use.
       entries,
       missing,
     },
@@ -483,7 +466,6 @@ export function planImport(
     }
     if (entry.body !== undefined) planned.body = entry.body
     if (entry.origin !== undefined) planned.origin = entry.origin
-    if (entry.kind === 'compaction') planned.kind = 'compaction'
     // A subscription's body is found upstream *by id*, so an entry that had to
     // be renamed can never read its file: recording the source anyway would
     // present an entry as read-only-upstream while it can only ever render
@@ -502,8 +484,7 @@ export function planImport(
     : entryIdFor(pack.preset.name, presetUsed)
   const moved = new Map(renamed.map(({ from, to }) => [from, to]))
   const carried = new Set(pack.entries.map((entry) => entry.id))
-  const compressionIds = new Set(pack.entries.filter((entry) => entry.kind === 'compaction').map((entry) => entry.id))
-  const memberIds = pack.preset.entries.filter((id) => !compressionIds.has(id))
+  const memberIds = pack.preset.entries
   const missingMembers = memberIds.filter((id) => !carried.has(id))
 
   return {
