@@ -21,6 +21,7 @@ import test from 'node:test'
 import { ESCAPE_MARK } from '../lib/guard.js'
 import { SETTINGS_NAMESPACE, apply, inject, name } from '../lib/index.js'
 import { fakeSettings, load, mountable } from './helpers/settings-source.mjs'
+import { mountSystemPrompt } from './helpers/system-prompt.mjs'
 
 /**
  * The plugin's real schema. Imported dynamically on purpose: a missing export
@@ -60,7 +61,7 @@ async function mount(config, settings) {
   const ctx = new Context()
   const warnings = []
   ctx.logger.warn = (...args) => { warnings.push(args.map(String).join(' ')) }
-  await ctx.plugin(SystemPrompt, BARE)
+  await mountSystemPrompt(ctx, SystemPrompt, BARE)
   await ctx.plugin(settings.plugin)
   // Every mount is awaited, and the fixture commits a document synchronously, so
   // no test here waits on a tick budget: a fixed number of ticks would be a guess

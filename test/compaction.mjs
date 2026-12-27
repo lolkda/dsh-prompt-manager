@@ -31,6 +31,7 @@ import { pathToFileURL } from 'node:url'
 
 import { ROUTE_PREFIX, apply, inject, name } from '../lib/index.js'
 import { fakeSettings, mountable } from './helpers/settings-source.mjs'
+import { mountSystemPrompt } from './helpers/system-prompt.mjs'
 
 /** Throwaway home for the body files, so the test never touches a real one. */
 const STORE_ROOT = mkdtempSync(join(tmpdir(), 'prompt-manager-compaction-'))
@@ -197,7 +198,7 @@ async function mount(config = {}, options = {}) {
   const ctx = new Context()
   const warnings = []
   ctx.logger.warn = (...args) => { warnings.push(args.map(String).join(' ')) }
-  await ctx.plugin(SystemPrompt, BARE)
+  await mountSystemPrompt(ctx, SystemPrompt, BARE)
   let adapter
   if (options.llm !== false) {
     await ctx.plugin(LlmRuntime)

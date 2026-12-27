@@ -26,6 +26,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { mountSystemPrompt } from './helpers/system-prompt.mjs'
 
 /** The index fields the settings surface edits, in the order the schema declares them. */
 const INDEX_FIELDS = ['entries', 'presets', 'activePreset', 'compaction', 'sources', 'mirror', 'proxy']
@@ -109,7 +110,7 @@ async function mountPlugin(module, store) {
   ctx.logger.warn = (...args) => {
     warnings.push(args.map(String).join(' '))
   }
-  await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false, includeRuntimeContext: false })
+  await mountSystemPrompt(ctx, SystemPrompt, { includeHarnessIdentity: false, includeRuntimeContext: false })
   await ctx.plugin(mountable(module, fakeSettings().state), { storeDir: store })
   const read = async () => {
     const assembly = await ctx.systemPrompt.assemble({
