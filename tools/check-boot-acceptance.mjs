@@ -5,11 +5,11 @@
  *
  * The unit tests can inject the failures they need, but nothing in them mounts
  * the plugin through DSH's own Loader — and the bug this checks for only exists
- * there. On 0.1.7-rc.1 the Loader imports every entry concurrently, and a
- * settings namespace exists only for an entry whose `fiber.runtime.Config` the
- * settings service can project. When that goes wrong the plugin still mounts,
- * still answers its own HTTP routes, and still looks healthy: only the namespace
- * is missing, which is why the whole thing has to be checked against a real boot.
+ * there. The Loader imports every entry concurrently, and a settings namespace
+ * exists only for an entry whose `fiber.runtime.Config` the settings service can
+ * project. When that goes wrong the plugin still mounts, still answers its own
+ * HTTP routes, and still looks healthy: only the namespace is missing, which is
+ * why the whole thing has to be checked against a real boot.
  *
  * It runs against a COPY of the profile in a throwaway home, on a free port, so
  * the deployment under test keeps running and its state is never touched. The

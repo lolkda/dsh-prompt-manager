@@ -12,10 +12,7 @@
  *
  * A session with no file has chosen nothing and therefore gets nothing: no
  * preset (each entry's own switch decides) and no compaction instruction (DSH's
- * own text is sent). Nothing migrates a document's old `activePreset` into a
- * session file: that field stopped deciding anything when this module arrived,
- * and inventing a choice on behalf of a conversation nobody is looking at would
- * be a lie about what that conversation asked for.
+ * own text is sent).
  *
  * Every name that reaches the filesystem is validated first, and every write
  * lands through a temporary file plus a rename — the same discipline the body

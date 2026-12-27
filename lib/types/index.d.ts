@@ -123,19 +123,15 @@ export interface Config {
     storeDir?: string;
     /**
      * Replace the instruction a context compaction sends to its summarizer with
-     * the body of the entry the index puts in force. Defaults to `true`; set
-     * `false` when another row owns that seam, or to keep this plugin strictly to
-     * the system prompt.
+     * the body of the entry a session selects. Defaults to `true`; set `false`
+     * when another row owns that seam, or to keep this plugin strictly to the
+     * system prompt.
      *
-     * The default changes nothing: with no entry in force — which is every
-     * deployment that never made one — every compaction call goes out exactly as
-     * the engine built it.
-     *
-     * On 0.1.7 this key also carries the legacy index pointer to the entry holding
-     * the instruction, because the row config and the settings document are now
-     * one object. A string is that pointer; `false` is this switch.
+     * The default changes nothing: with no entry selected — which is every
+     * deployment that never made a choice — every compaction call goes out
+     * exactly as the engine built it.
      */
-    compaction?: LiveField<string | boolean>;
+    compaction?: LiveField<boolean>;
     /**
      * The entry index. Live: the Loader resolves it as a reference and a settings
      * write commits into it, which is how the settings page edits the index.
@@ -145,12 +141,6 @@ export interface Config {
     entries?: LiveField<PromptEntry[]>;
     /** Named combinations of entries. Live, like every index field. */
     presets?: LiveField<PromptPreset[]>;
-    /**
-     * Index-level "which preset is in force" field. Retained for documents written
-     * before per-session choices existed; it decides nothing, and the settings page
-     * does not read it.
-     */
-    activePreset?: LiveField<string>;
     /** Git sources whose snapshots supply subscribed entry bodies. Live. */
     sources?: LiveField<PromptSource[]>;
     /** Package mirror prefix substituted into a source's clone URL. Live. */
@@ -216,11 +206,10 @@ export declare function resolveStoreDir(config?: Config): string;
 /**
  * The row-config schema the Loader resolves for this plugin's entry.
  *
- * DSH 0.1.7-rc.1 deleted `settings.register`, so this plugin no longer owns a
- * settings namespace: its own Loader entry is the namespace, and the index
- * travels as the `volatile()` fields declared here. Exported at module scope
- * because that is where the Loader looks — a plugin that exports no schema has
- * no settings surface at all.
+ * The plugin's own Loader entry is the namespace, and the index travels as the
+ * `volatile()` fields declared here. Exported at module scope because that is
+ * where the Loader looks — a plugin that exports no schema has no settings
+ * surface at all.
  *
  * `undefined` when schemastery cannot be resolved from this package, which is
  * the same deployment that has no settings capability: the plugin still mounts
