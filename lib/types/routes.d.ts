@@ -36,12 +36,17 @@ export declare const ROUTE_PREFIX = "/dsh-prompt-manager";
  *
  * Declared structurally rather than imported: a composition that mounts the
  * Connection service fences with it, and one that mounts nothing keeps the
- * local-only path. `requestRejection` answers `undefined` for a request it
- * accepts, `401` without a browser session, and `403` for a Host this
- * deployment does not serve.
+ * local-only path. `admit` answers `{ peer }` for a request it accepts,
+ * `{ rejection: 401 }` without a browser session,
+ * `{ rejection: 403 }` for a Host this deployment does not serve, and
+ * `{ rejection: 503 }` when credential verification is unavailable.
  */
 export interface TrustFace {
-    requestRejection(request: IncomingMessage): 401 | 403 | undefined;
+    admit(request: IncomingMessage): {
+        peer: unknown;
+    } | {
+        rejection: 401 | 403 | 503;
+    };
 }
 /** What the route needs from the plugin that owns the index. */
 export interface PromptRouteHost {

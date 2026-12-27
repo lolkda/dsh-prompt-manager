@@ -1,5 +1,11 @@
 # dsh-prompt-manager
 
+## 4.0.1：修复 DSH 0.4 下的提示词存储读取
+
+- 非本机请求改用当前 DSH `connection.admit(request)` 的准入结果（`{ peer }` / `{ rejection }`），不再调用已移除的 `requestRejection`；缺少会话返回 401，不受信任的主机返回 403，认证暂时不可用返回 503。
+- `/dsh-prompt-manager` 路由显式登记为 `auth: 'anonymous'`，由插件处理器自己执行本机与部署的信任校验，避免 DSH WebServer 的默认 `required` 策略提前拒绝本机无会话请求。
+- 本机（回环地址 + 回环 Host）无会话的 `curl` 自检继续可用；页面刷新后提示词存储恢复读取和编辑。
+
 ## 4.0.0：仅支持 DSH 0.4.0-rc.1 接口
 
 - 移除旧 DSH 兼容与迁移分支：不再读取共享 `activePreset` 或字符串 `compaction` 指针；索引只保留 `entries` / `presets` / `sources` / `mirror` / `proxy`，`compaction` 只接受布尔开关。

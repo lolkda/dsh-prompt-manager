@@ -214,6 +214,7 @@ window.__ModuleLoader__.load({
       'host-not-trusted': '这个地址没有被部署信任：把它加进 trustedHosts，或改用本机地址打开。',
       'no-trust-authority': '这个组合没有挂 Connection，提示词存储只服务本机：请在本机打开这一页。',
       'host-not-loopback': '提示词存储只接受本机主机名（127.0.0.1 / localhost / [::1]）。',
+      'trust-unavailable': '暂时无法校验浏览器会话，请稍后重试或重启 dsh web。',
     }
 
     /** Where a variable's value came from, in the page's own words. */
